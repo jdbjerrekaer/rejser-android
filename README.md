@@ -33,11 +33,11 @@ The grey line at the bottom of each screen says what the keys do right now.
 | | Hold `OK` | Move or remove a trip |
 | Trips | `←` `→` | Earlier, later |
 | | `*` | Turns the trip around |
-| | `#` | Departures from the stop |
+| | `#` | Departures from the stop, when the trip starts at one |
 | | `0830` | Leave at 08:30 |
 | One trip | `←` `→` | Previous trip, next trip |
 | New trip | `OK` | Takes the top suggestion |
-| | Hold `OK` | Saves a place as home, work or a name of your own |
+| | Hold `OK` on a place in the list | Saves it as home, work or a name of your own |
 
 ## Status
 
@@ -54,7 +54,8 @@ gradle :app:testDebugUnitTest :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`dev.sh` does the same on a Linux machine over ssh and installs the app from a Mac. Put the machine's ssh name in a file called `.build-host`.
+`dev.sh` is for building on a Linux machine over ssh and installing from a Mac. Put the machine's ssh name in a file called `.build-host`.
+That machine needs `~/tools/jdk17`, `~/tools/gradle-8.5` and `~/Android/Sdk`. `./dev.sh` builds and installs, `./dev.sh test` runs the tests.
 
 It is plain Kotlin and Android views with no libraries, which keeps the app at about 1 MB.
 
@@ -67,7 +68,9 @@ It is plain Kotlin and Android views with no libraries, which keeps the app at a
 | `Icons.kt` | Badges, arrows and the route line |
 
 `compare.py FROM_ID TO_ID` compares the trips on the emulator's screen with the service's own answer.
-Older emulators lack the root certificate the service uses (ISRG Root X1). The app brings it for Android 7 and newer.
+
+Use an emulator with Android 7.1 or newer. Older ones lack the root certificate the service uses (ISRG Root X1), so the app shows "Ingen forbindelse"
+(no connection) until you add it to the emulator yourself.
 
 ## Data
 
@@ -77,6 +80,10 @@ Timetables and delays come from [Transitous](https://transitous.org), a free ser
 So the app saves answers on the phone: places for 30 days and times for 45 seconds. An open screen asks again about once a minute, so delays still come through.
 
 Rejser is a private project. It has no connection to Rejseplanen or Samsung.
+
+## Contact
+
+Questions or problems: [open an issue](https://github.com/jdbjerrekaer/rejser-android/issues).
 
 ## Licence
 

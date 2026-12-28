@@ -754,6 +754,7 @@ class MainActivity : Activity() {
                 setTextColor(getColor(if (r.quiet) R.color.muted else R.color.text))
                 setTypeface(null, if (r.strong) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
                 textSize = if (r.strong || r.number.isNotEmpty()) 19f else if (r.quiet) 15f else 17f
+                setPadding(0, if (r.quiet && r.call != null) (2 * resources.displayMetrics.density).toInt() else 0, 0, 0) // on the same line as the larger time
             }
             set(R.id.right, r.right)
             set(R.id.sub, r.sub).apply { setTextColor(getColor(if (r.number.isEmpty()) R.color.muted else R.color.text)); textSize = if (r.number.isEmpty()) 14f else 16f }
