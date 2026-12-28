@@ -128,7 +128,7 @@ object Transitous {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 10_000; c.readTimeout = 15_000
-            c.setRequestProperty("User-Agent", "Rejser/${BuildConfig.VERSION_NAME} (Android prototype for one phone)")
+            c.setRequestProperty("User-Agent", "Rejser/${BuildConfig.VERSION_NAME} (+https://github.com/jdbjerrekaer/rejser-android)")
             if (c.responseCode != 200) throw ServiceError(c.responseCode)
             return c.inputStream.bufferedReader().readText()
         } finally { c.disconnect() }

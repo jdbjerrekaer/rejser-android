@@ -738,6 +738,7 @@ class MainActivity : Activity() {
                 return v
             }
             (v as LinearLayout).gravity = if (r.showsClock) Gravity.TOP else Gravity.CENTER_VERTICAL
+            v.minimumHeight = if (r.showsClock) 0 else (44 * resources.displayMetrics.density).toInt() // a single line keeps the same space above and below
             v.findViewById<View>(R.id.clock).visibility = if (r.showsClock || r.number.isNotEmpty()) View.VISIBLE else View.GONE
             (v.findViewById<View>(R.id.clock).layoutParams as LinearLayout.LayoutParams).gravity = if (r.number.isNotEmpty() && r.sub.isEmpty()) Gravity.CENTER_VERTICAL else Gravity.TOP
             v.findViewById<View>(R.id.clock).layoutParams.width = ((if (r.number.isEmpty()) 56 else 36) * resources.displayMetrics.density).toInt()

@@ -1,7 +1,7 @@
 # The first trips on the screen against the service's own answer.
 import re,subprocess,datetime,sys,xml.etree.ElementTree as ET
 import json,urllib.parse,urllib.request
-def plan(**q): return json.load(urllib.request.urlopen(urllib.request.Request("https://api.transitous.org/api/v5/plan?"+urllib.parse.urlencode(q),headers={"User-Agent":"Rejser/0.1 (prototype check)"}),timeout=20))
+def plan(**q): return json.load(urllib.request.urlopen(urllib.request.Request("https://api.transitous.org/api/v5/plan?"+urllib.parse.urlencode(q),headers={"User-Agent":"Rejser/0.1 (check; +https://github.com/jdbjerrekaer/rejser-android)"}),timeout=20))
 from zoneinfo import ZoneInfo
 A=["adb","-s","emulator-5554"]
 subprocess.run(A+["shell","uiautomator","dump","/sdcard/u.xml"],capture_output=True)

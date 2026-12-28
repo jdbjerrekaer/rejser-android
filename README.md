@@ -1,45 +1,83 @@
-# rejser-android
+# Rejser
 
-A simple travel planner for one phone: a Samsung Galaxy Folder2 (SM-G1650), Android 7.1.1, 480x800, T9 keypad plus touch.
-The official Rejseplanen app needs Android 8.
+A Danish public transport planner for a phone with real keys.
+
+It is made for the Samsung Galaxy Folder2: a flip phone from 2017 with a number pad, a 480x800 screen and Android 7.1.1.
+The official Rejseplanen app needs Android 8. Rejser does the part you need every day, and every step works without touching the screen.
+
+![The start screen with the next departure, a list of trips, and one trip stop by stop](docs/screens.png)
 
 ## What it does
 
-- The start screen learns: the trip she usually takes at this time of day is large, with when she must leave.
-- The first time it asks for home and work and saves the trip both ways as 1 and 2.
-- Trips from A to B: times, changes, delays, platforms where the data has them. Departures from a stop.
-- Keeps her last trips and places. Hold OK on a place to save it as Hjem, Arbejde or an own name.
-- Without a connection it shows the last trips it saw, with the time it saw them.
-- Not included: tickets, prices, map, GPS, "arrive by".
+- **Shows when to leave.** The trip you usually take at this time of day is large on the start screen, with the minutes until you must go.
+- **Learns on the phone.** It counts which trips you use, when, and on weekdays or weekends. That stays on the phone.
+- **Asks for home and work once.** Then the trip there is number 1 and the way back is number 2.
+- **Shows what goes wrong.** Delays, cancellations, platforms and the time you have to change.
+- **Works with a bad connection.** Without internet it shows the last trips it saw, and says when that was.
 
-## Keys
+It does not do tickets, prices, maps, GPS or "arrive by".
 
-Start: 1 to 9 opens that trip, 0 is a new trip, `*` the way back, OK the large trip, hold OK to move or remove one.
-Trips: left and right are earlier and later, `*` turns the trip around, `#` shows departures, four digits set the time (0830).
-One trip: left and right are the previous and next trip. New trip: OK takes the top suggestion. The grey line says what the keys do now.
+![Setting home and work, searching for a stop, and the trips it finds](docs/search.png)
 
-## Saved answers
+You can type `norreport` for Nørreport. The letters æ, ø and å take many presses on a number pad.
 
-Kept on the phone, in the app's cache folder: places for 30 days, times for 45 seconds. Open screens ask again every minute, so a
-delay is never hidden by a saved answer. For testing, a file called `keep` in that folder makes times last an hour.
+## The keys
+
+The grey line at the bottom of each screen says what the keys do right now.
+
+| Screen | Key | What happens |
+| --- | --- | --- |
+| Start | `1` to `9` | Opens that trip |
+| | `0` | New trip |
+| | `*` | The way back |
+| | Hold `OK` | Move or remove a trip |
+| Trips | `←` `→` | Earlier, later |
+| | `*` | Turns the trip around |
+| | `#` | Departures from the stop |
+| | `0830` | Leave at 08:30 |
+| One trip | `←` `→` | Previous trip, next trip |
+| New trip | `OK` | Takes the top suggestion |
+| | Hold `OK` | Saves a place as home, work or a name of your own |
+
+## Status
+
+Version 0.1. It runs in an Android 6 emulator with the Folder2's screen size. It has not been tried on the real phone yet.
+The app is in Danish only, and there is no finished download: you build it yourself.
+
+## Build it
+
+You need JDK 17, Gradle 8.5 and the Android SDK (platform 34).
+
+```bash
+cd android
+gradle :app:testDebugUnitTest :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+`dev.sh` does the same on a Linux machine over ssh and installs the app from a Mac. Put the machine's ssh name in a file called `.build-host`.
+
+It is plain Kotlin and Android views with no libraries, which keeps the app at about 1 MB.
+
+| File | What it holds |
+| --- | --- |
+| `MainActivity.kt` | The screens and the keys |
+| `Transitous.kt` | The data source, the only file that knows it |
+| `Habit.kt` | Guessing the trip you want now |
+| `Saved.kt` | Trips, places and names on the phone |
+| `Icons.kt` | Badges, arrows and the route line |
+
+`compare.py FROM_ID TO_ID` compares the trips on the emulator's screen with the service's own answer.
+Older emulators lack the root certificate the service uses (ISRG Root X1). The app brings it for Android 7 and newer.
 
 ## Data
 
-Now: [Transitous](https://transitous.org/api/), which has Rejseplanen's Danish timetables, no key. Its rules: non-commercial, a finished
-app must have public code, a User-Agent that names the app and a contact, a visible link to transitous.org/sources, few requests. This is a prototype on it.
+Timetables and delays come from [Transitous](https://transitous.org), a free service run by volunteers.
+[These are its sources](https://transitous.org/sources). Its [rules](https://transitous.org/api/) ask for non-commercial use, open code and few requests.
 
-Later: Rejseplan API 2.0 with an accessId (applied for as a private person). Only `Transitous.kt` knows the data source: rewrite
-`places`, `trips`, `departures` and `parseTrips`, then change the credit line in `strings.xml` to Rejseplan (CC BY 4.0).
-Never put the accessId in git. It ends up in the apk, so do not share the apk.
+So the app saves answers on the phone: places for 30 days and times for 45 seconds. An open screen asks again about once a minute, so delays still come through.
 
-Learned on the way: the biggest stations can carry a foreign id (Odense St. is `de-DELFI_...`), so do not filter on `dk-rejseplanen` alone.
+Rejser is a private project. It has no connection to Rejseplanen or Samsung.
 
-## Work on it
+## Licence
 
-On the Mac: `./dev.sh` builds on a Linux machine over ssh (its name is in the file `.build-host`, not in git) and opens it on the connected phone or emulator, `./dev.sh build` only makes `rejser.apk`,
-`./dev.sh test` runs the checks. `compare.py FROM_ID TO_ID` compares the trips on the emulator's screen with the service's own answer.
-
-The emulator is Android 6 and lacks the root certificate the service uses (ISRG Root X1). The app brings it for Android 7 and newer
-(`res/xml/network.xml`); the emulator needs it added by hand.
-
-Not tested yet: the real phone, its T9 text input, and mobile data.
+[MIT](LICENSE)

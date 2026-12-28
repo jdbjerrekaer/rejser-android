@@ -131,7 +131,7 @@ class Rail(context: Context, attrs: AttributeSet) : View(context, attrs) {
     fun set(above: Int, below: Int, stop: Boolean) { this.above = above; this.below = below; this.stop = stop; invalidate() }
 
     override fun onDraw(c: Canvas) {
-        val x = width / 2f; val y = 17 * dp
+        val x = width / 2f; val y = 18 * dp
         part(c, x, 0f, if (below == 0) y else if (stop) y else height / 2f, above)
         part(c, x, if (stop) y else height / 2f, height.toFloat(), below)
         if (!stop) return
