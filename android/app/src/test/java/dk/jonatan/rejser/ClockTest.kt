@@ -15,6 +15,17 @@ class ClockTest {
         assertEquals(true, Clock.tomorrow(Clock.next("0830", now)!!, now))
         for (bad in listOf("2460", "2400", "0860", "083")) assertNull(Clock.next(bad, now))
     }
+    @Test fun timesFromTheService() {
+        val format = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.ROOT).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+        val danish = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Europe/Copenhagen"))
+        for (i in 0L..2000L) { // every 17 hours or so for four years: leap day, new year and both clock changes
+            val t = now + i * (17 * 3600 + 61) * 1000
+            assertEquals(t, Clock.parse(format.format(t)))
+            danish.timeInMillis = t
+            assertEquals(danish[java.util.Calendar.HOUR_OF_DAY] * 60 + danish[java.util.Calendar.MINUTE], Clock.minuteOfDay(t))
+            assertEquals(danish[java.util.Calendar.DAY_OF_WEEK] in listOf(1, 7), Clock.weekend(t))
+        }
+    }
     @Test fun durations() {
         assertEquals("11 min", Clock.duration(11 * 60_000)); assertEquals("3 t 8 min", Clock.duration(188 * 60_000)); assertEquals("2 t", Clock.duration(120 * 60_000))
     }

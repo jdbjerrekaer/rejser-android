@@ -1,9 +1,13 @@
 package dk.jonatan.rejser
 
+import android.util.JsonReader
+import android.util.JsonToken
+import android.util.MalformedJsonException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.io.Reader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -11,24 +15,6 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
-
-/** [id] is a stop id, or "lat,lon" for an address or a place without a stop. */
-data class Place(val id: String, val name: String, val area: String) {
-    val isStop get() = !id.matches(Regex("""-?[\d.]+,-?[\d.]+"""))
-}
-data class Call(val stop: String, val time: Long, val planned: Long, val track: String) {
-    /** Minutes late, counted between the two clock times she sees, so they always add up. */
-    val late get() = time / 60_000 - planned / 60_000
-}
-/** [line] is empty for walking. */
-data class Leg(val line: String, val toward: String, val from: Call, val to: Call, val meters: Int, val bus: Boolean, val cancelled: Boolean)
-data class Trip(val legs: List<Leg>, val start: Long, val end: Long) {
-    val rides get() = legs.filter { it.line.isNotEmpty() }
-    val leaves get() = rides.firstOrNull()?.from?.time ?: start
-    val key get() = rides.joinToString { it.line + it.from.stop + it.from.planned }
-}
-data class Departure(val line: String, val toward: String, val call: Call, val bus: Boolean, val cancelled: Boolean)
-data class Page<T>(val items: List<T>, val earlier: String, val later: String)
 
 /**
  * Everything that knows about the data source. To move to Rejseplan API 2.0, rewrite this file only:
@@ -54,7 +40,7 @@ object Transitous {
 
     /** Raw answer, so the last one can be kept for when there is no connection. */
     fun trips(from: Place, to: Place, time: Long?, cursor: String?): String =
-        get("v5/plan", "fromPlace" to from.id, "toPlace" to to.id, "numItineraries" to "5", "detailedTransfers" to "false",
+        get("v5/plan", "fromPlace" to from.id, "toPlace" to to.id, "numItineraries" to "5", "detailedTransfers" to "false", "detailedLegs" to "false",
             "time" to time?.let(::iso), "pageCursor" to cursor)
 
     fun parseTrips(raw: String, from: String, to: String): Page<Trip> {
@@ -78,14 +64,14 @@ object Transitous {
             Leg(if (walk) "" else line(l), stopName(l.optString("headsign")), call(l.getJSONObject("from"), "departure", from), call(l.getJSONObject("to"), "arrival", to),
                 l.optDouble("distance", 0.0).toInt(), isBus(l), l.optBoolean("cancelled"))
         }
-        return Trip(legs, time(o.getString("startTime")), time(o.getString("endTime")))
+        return Trip(legs, Clock.parse(o.getString("startTime")), Clock.parse(o.getString("endTime")))
     }
 
     private fun call(p: JSONObject, what: String, own: String): Call {
         val at = p.optString(what).ifEmpty { p.optString("departure").ifEmpty { p.optString("arrival") } }
         val planned = p.optString("scheduled" + what.replaceFirstChar { it.uppercase() }).ifEmpty { at }
         val name = p.optString("name")
-        return Call(if (name == "START" || name == "END") own else stopName(name), time(at), time(planned), p.optString("track"))
+        return Call(if (name == "START" || name == "END") own else stopName(name), Clock.parse(at), Clock.parse(planned), p.optString("track"))
     }
 
     private fun isBus(o: JSONObject) = o.optString("mode") in setOf("BUS", "COACH", "ODM", "FLEX")
@@ -106,11 +92,12 @@ object Transitous {
     }
 
     /** "Nørreport (Aarhus Kom)" and "Via - Banegårdspladsen" as people say them. */
-    fun stopName(s: String) = s.replace(Regex(""" \([^)]* Kom\)"""), "").removePrefix("Via - ").replace(Regex(" st$"), " St.").replace(Regex("""(\S)\("""), "$1 (").trim()
+    fun stopName(s: String) = s.replace(municipality, "").removePrefix("Via - ").replace(station, " St.").replace(tight, "$1 (").trim()
+    private val municipality = Regex(""" \([^)]* Kom\)""")
+    private val station = Regex(" st$")
+    private val tight = Regex("""(\S)\(""")
 
-    private fun format() = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
-    private fun iso(t: Long) = format().format(t) + "Z"
-    private fun time(s: String) = format().parse(s)!!.time
+    private fun iso(t: Long) = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(t)
 
     /** Set once by the app. Answers are reused: a place for a month, times for 45 seconds. */
     var cache: File? = null
@@ -125,17 +112,40 @@ object Transitous {
         // For testing: a file called "keep" there makes times last an hour, to spare the service.
         val lasts = if (place) 30 * 86_400_000L else if (file != null && File(file.parentFile, "keep").exists()) 3_600_000L else 45_000L
         if (file != null && System.currentTimeMillis() - file.lastModified() in 0 until lasts) runCatching { return file.readText() }
-        return fetch(url).also { text -> file?.let { runCatching { it.writeText(text) } } }
+        return fetch(url, whole = place).also { text -> file?.let { runCatching { it.writeText(text) } } }
     }
 
-    private fun fetch(url: String): String {
+    private fun fetch(url: String, whole: Boolean): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 10_000; c.readTimeout = 15_000
             c.setRequestProperty("User-Agent", "Rejser/${BuildConfig.VERSION_NAME} (+https://github.com/jdbjerrekaer/rejser-android)")
             if (c.responseCode != 200) throw ServiceError(c.responseCode)
-            return c.inputStream.bufferedReader().readText()
-        } finally { c.disconnect() }
+            // Read to the end and closed, so the next question uses the same connection.
+            return c.inputStream.bufferedReader().use { if (whole) it.readText() else trimmed(it) }
+        } catch (e: IOException) { c.disconnect(); throw if (e is MalformedJsonException) ServiceError(200) else e }
+    }
+
+    /**
+     * Nine tenths of an answer about trips is maps, stops on the way and links. It is skipped while it comes in, so her phone
+     * never has to build, save or read it again.
+     */
+    private fun trimmed(text: Reader) = JsonReader(text).let { r -> r.beginObject(); obj(r).toString().also { while (text.read() >= 0) Unit } }
+    private val wanted = setOf(
+        "itineraries", "direct", "legs", "stopTimes", "previousPageCursor", "nextPageCursor", "startTime", "endTime", "mode", "headsign", "displayName", "routeShortName",
+        "distance", "cancelled", "tripCancelled", "from", "to", "place", "name", "track", "departure", "arrival", "scheduledDeparture", "scheduledArrival",
+    )
+    private fun obj(r: JsonReader): JSONObject = JSONObject().apply {
+        while (r.hasNext()) { val name = r.nextName(); if (name in wanted) put(name, value(r)) else r.skipValue() }
+        r.endObject()
+    }
+    private fun value(r: JsonReader): Any = when (r.peek()) {
+        JsonToken.BEGIN_OBJECT -> { r.beginObject(); obj(r) }
+        JsonToken.BEGIN_ARRAY -> JSONArray().apply { r.beginArray(); while (r.hasNext()) put(value(r)); r.endArray() }
+        JsonToken.BOOLEAN -> r.nextBoolean()
+        JsonToken.NUMBER -> r.nextDouble()
+        JsonToken.NULL -> { r.nextNull(); JSONObject.NULL }
+        else -> r.nextString()
     }
 }
 

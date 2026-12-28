@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
 
 /** Her places, newest first, her numbered trips, and the last answer for each trip. */
 class Saved(private val context: Context) {
@@ -15,17 +16,17 @@ class Saved(private val context: Context) {
     private var uses = read("uses").map { Habit.Use(it.getString("trip"), it.getLong("time")) }
 
     /** The trip she most likely wants now. */
-    fun likely(now: Long): Pair<Place, Place>? = Habit.guess(uses.filter { u -> routes.any { key(it) == u.trip } }, now).let { k -> routes.firstOrNull { key(it) == k } } ?: routes.firstOrNull()
+    fun likely(now: Long): Pair<Place, Place>? = routes.associateBy(::key).let { known -> known[Habit.guess(uses.filter { it.trip in known }, now)] } ?: routes.firstOrNull()
 
     fun name(p: Place) = names[p.id] ?: p.name
 
-    fun used(p: Place) {
+    fun used(p: Place) { newest(p); write() }
+    private fun newest(p: Place) {
         val all = listOf(p) + places.filter { it.id != p.id }
         places = all.filter { it.id in names } + all.filter { it.id !in names }.take(8)
-        write()
     }
     fun used(from: Place, to: Place) {
-        used(from); used(to)
+        newest(from); newest(to)
         routes = numbered(routes, from to to, ::key) { r -> uses.count { it.trip == key(r) } }
         uses = Habit.add(uses, Habit.Use(key(from to to), System.currentTimeMillis()))
         write()
@@ -50,6 +51,7 @@ class Saved(private val context: Context) {
     fun forget(r: Pair<Place, Place>) { routes = routes - r; write() }
 
     companion object {
+        private val disk = Executors.newSingleThreadExecutor()
         fun key(r: Pair<Place, Place>) = r.first.id + ">" + r.second.id
 
         /** A trip keeps its number, so 1 is always the same one. With nine, a new one takes the number she uses least. */
@@ -63,9 +65,11 @@ class Saved(private val context: Context) {
 
     private fun file(from: Place, to: Place) = File(context.filesDir, "trip-" + Integer.toHexString((from.id + ">" + to.id).hashCode()) + ".json")
     fun keep(from: Place, to: Place, raw: String) {
-        runCatching { file(from, to).writeText(raw) }
-        val wanted = routes.map { file(it.first, it.second).name }.toSet() + file(from, to).name
-        context.filesDir.listFiles()?.filter { it.name.startsWith("trip-") && it.name !in wanted }?.forEach { it.delete() }
+        val file = file(from, to); val wanted = routes.map { file(it.first, it.second).name }.toSet() + file.name
+        disk.execute {
+            runCatching { File(context.filesDir, "new").run { writeText(raw); renameTo(file) } } // never half a file
+            context.filesDir.listFiles()?.filter { it.name.startsWith("trip-") && it.name !in wanted }?.forEach { it.delete() }
+        }
     }
     /** The last answer and when it was fetched. */
     fun kept(from: Place, to: Place): Pair<String, Long>? = file(from, to).takeIf { it.exists() }?.let { it.readText() to it.lastModified() }

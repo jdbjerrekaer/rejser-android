@@ -25,10 +25,10 @@ object Habit {
      * What she used most around this time of day, on the same kind of day. Newer uses count more, by number and not by
      * age: when the guess is right she presses nothing, and it must not be forgotten for that.
      */
-    fun guess(uses: List<Use>, now: Long): String? = uses
+    fun guess(uses: List<Use>, now: Long): String? { val minute = Clock.minuteOfDay(now); val weekend = Clock.weekend(now); return uses
         .mapIndexed { i, u ->
-            val apart = abs(Clock.minuteOfDay(u.time) - Clock.minuteOfDay(now)).let { min(it, 24 * 60 - it) }
-            u.trip to 0.97.pow(i) * (if (apart <= 90) 1.0 else if (apart <= 180) 0.3 else 0.05) * (if (Clock.weekend(u.time) == Clock.weekend(now)) 1.0 else 0.3)
+            val apart = abs(Clock.minuteOfDay(u.time) - minute).let { min(it, 24 * 60 - it) }
+            u.trip to 0.97.pow(i) * (if (apart <= 90) 1.0 else if (apart <= 180) 0.3 else 0.05) * (if (Clock.weekend(u.time) == weekend) 1.0 else 0.3)
         }
-        .groupBy({ it.first }, { it.second }).maxByOrNull { it.value.sum() }?.key
+        .groupBy({ it.first }, { it.second }).maxByOrNull { it.value.sum() }?.key }
 }

@@ -1,26 +1,39 @@
 package dk.jonatan.rejser
 
 import java.util.Calendar
-import java.util.Locale
 import java.util.TimeZone
 
-/** Danish time, whatever the phone is set to. */
+/** Danish time, whatever the phone is set to. Plain arithmetic: a Calendar for every time shown is slow on her phone. */
 object Clock {
-    private fun at(t: Long) = Calendar.getInstance(TimeZone.getTimeZone("Europe/Copenhagen")).apply { timeInMillis = t }
+    private const val DAY = 86_400_000L
+    private val zone = TimeZone.getTimeZone("Europe/Copenhagen")
+    private fun local(t: Long) = t + zone.getOffset(t)
+    private fun date(t: Long) = local(t) / DAY // days since 1 January 1970, a Thursday
 
-    fun hm(t: Long): String = at(t).let { String.format(Locale.ROOT, "%02d:%02d", it[Calendar.HOUR_OF_DAY], it[Calendar.MINUTE]) }
+    fun minuteOfDay(t: Long) = (local(t) % DAY / 60_000).toInt()
+    fun weekend(t: Long) = (date(t) + 3) % 7 >= 5
+    fun hm(t: Long): String { val m = minuteOfDay(t); return two(m / 60) + ":" + two(m % 60) }
+    private fun two(n: Int) = if (n < 10) "0$n" else "$n"
+
+    /** "2026-12-28T18:52:00Z" */
+    fun parse(s: String): Long {
+        fun n(from: Int, to: Int) = s.substring(from, to).toLong()
+        val month = n(5, 7); val year = n(0, 4) - if (month <= 2) 1 else 0 // the year starts in March, so the leap day comes last
+        val days = year * 365 + year / 4 - year / 100 + year / 400 + (153 * ((month + 9) % 12) + 2) / 5 + n(8, 10) - 719_469
+        return ((days * 24 + n(11, 13)) * 60 + n(14, 16)) * 60_000 + n(17, 19) * 1000
+    }
 
     /** "0830" as the next time it is 08:30, or null if that is not a time. */
     fun next(digits: String, now: Long): Long? {
         if (digits.length != 4) return null
         val h = digits.take(2).toInt(); val m = digits.drop(2).toInt()
         if (h > 23 || m > 59) return null
-        val c = at(now).apply { set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
+        val c = Calendar.getInstance(zone).apply { timeInMillis = now; set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
         if (c.timeInMillis < now - 60_000) c.add(Calendar.DAY_OF_MONTH, 1)
         return c.timeInMillis
     }
 
-    fun tomorrow(t: Long, now: Long) = at(t)[Calendar.DAY_OF_YEAR] != at(now)[Calendar.DAY_OF_YEAR]
+    fun tomorrow(t: Long, now: Long) = date(t) != date(now)
 
     /** What to call the day of [t] next to the time she asked for, or null on the same day. */
     fun day(t: Long, asked: Long?, now: Long): String? = when {
@@ -28,9 +41,6 @@ object Clock {
         asked == null -> if (t > now) "i morgen" else "i går"
         else -> if (t > asked) "dagen efter" else "dagen før"
     }
-
-    fun minuteOfDay(t: Long) = at(t).let { it[Calendar.HOUR_OF_DAY] * 60 + it[Calendar.MINUTE] }
-    fun weekend(t: Long) = at(t)[Calendar.DAY_OF_WEEK].let { it == Calendar.SATURDAY || it == Calendar.SUNDAY }
 
     fun duration(ms: Long): String {
         val min = Math.round(ms / 60_000.0)

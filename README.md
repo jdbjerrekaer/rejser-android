@@ -50,18 +50,23 @@ You need JDK 17, Gradle 8.5 and the Android SDK (platform 34).
 
 ```bash
 cd android
-gradle :app:testDebugUnitTest :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+gradle :app:testDebugUnitTest :app:assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
 `dev.sh` is for building on a Linux machine over ssh and installing from a Mac. Put the machine's ssh name in a file called `.build-host`.
 That machine needs `~/tools/jdk17`, `~/tools/gradle-8.5` and `~/Android/Sdk`. `./dev.sh` builds and installs, `./dev.sh test` runs the tests.
 
-It is plain Kotlin and Android views with no libraries, which keeps the app at about 1 MB.
+It is plain Kotlin and Android views with no libraries, which keeps the app at about 130 KB.
 
 | File | What it holds |
 | --- | --- |
 | `MainActivity.kt` | The screens and the keys |
+| `Lines.kt` | What each line in a list says |
+| `Row.kt`, `RowAdapter.kt` | One line, and how it is drawn |
+| `Upcoming.kt` | The next departures on the start screen |
+| `Dialogs.kt` | The menus on hold OK |
+| `Model.kt`, `Clock.kt` | Trips and stops, dates and times |
 | `Transitous.kt` | The data source, the only file that knows it |
 | `Habit.kt` | Guessing the trip you want now |
 | `Saved.kt` | Trips, places and names on the phone |
