@@ -55,4 +55,12 @@ class ClockTest {
     }
 
     @Test fun namesOnAKeypad() = assertEquals(Habit.plain("Nørreport"), Habit.plain("norreport"))
+
+    @Test fun `delay is the difference between the two times shown`() {
+        val planned = 53 * 60_000L // 00:53:00, really leaves 00:55:50
+        val bus = Leg("Bus 26", "", Call("A", planned + 170_000, planned, ""), Call("B", planned + 700_000, planned + 700_000, ""), 0, true, false)
+        val walk = Leg("", "", Call("Hjem", planned + 60_000, planned + 60_000, ""), bus.from, 59, false, false)
+        assertEquals(2L, bus.from.late)
+        assertEquals(bus.from.time, Trip(listOf(walk, bus), walk.from.time, bus.to.time).leaves) // not when she leaves the door
+    }
 }

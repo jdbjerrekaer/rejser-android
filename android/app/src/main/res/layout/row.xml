@@ -3,15 +3,15 @@
     android:clipToPadding="false" android:minHeight="44dp" android:gravity="center_vertical" android:orientation="horizontal"
     android:paddingLeft="16dp" android:paddingRight="16dp" android:paddingTop="6dp" android:paddingBottom="6dp">
     <LinearLayout android:id="@+id/clock" android:layout_width="56dp" android:layout_height="wrap_content" android:layout_gravity="top" android:orientation="vertical">
-        <TextView android:id="@+id/time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/text" android:textSize="17sp" android:textStyle="bold" />
-        <TextView android:id="@+id/planned" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/muted" android:textSize="13sp" />
+        <TextView android:id="@+id/time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/text" android:textSize="18sp" android:textStyle="bold" />
+        <TextView android:id="@+id/planned" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/muted" android:textSize="14sp" />
     </LinearLayout>
     <dk.jonatan.rejser.Rail android:id="@+id/rail" android:layout_width="16dp" android:layout_height="match_parent"
         android:layout_marginTop="-7dp" android:layout_marginRight="10dp" android:layout_marginBottom="-8dp" android:layout_gravity="top" android:importantForAccessibility="no" />
     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-            <TextView android:id="@+id/name" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:maxLines="3" android:textColor="@color/text" android:textSize="17sp" />
-            <TextView android:id="@+id/right" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingLeft="8dp" android:textColor="@color/text" android:textSize="15sp" />
+            <TextView android:id="@+id/name" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:ellipsize="end" android:maxLines="3" android:textColor="@color/text" android:textSize="18sp" />
+            <TextView android:id="@+id/right" android:layout_width="wrap_content" android:layout_height="wrap_content" android:paddingLeft="8dp" android:paddingTop="4dp" android:textColor="@color/text" android:textSize="14sp" />
         </LinearLayout>
         <TextView android:id="@+id/sub" android:layout_width="match_parent" android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="4" android:textColor="@color/muted" android:textSize="14sp" />
         <TextView android:id="@+id/alert" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/late" android:textSize="14sp" />

@@ -9,7 +9,7 @@ The official Rejseplanen app needs Android 8. Rejser does the part you need ever
 
 ## What it does
 
-- **Shows when to leave.** The trip you usually take at this time of day is large on the start screen, with the minutes until you must go.
+- **Shows when to leave.** The trip you usually take at this time of day is large on the start screen, with the minutes until you must go and the next departures after it.
 - **Learns on the phone.** It counts which trips you use, when, and on weekdays or weekends. That stays on the phone.
 - **Asks for home and work once.** Then the trip there is number 1 and the way back is number 2.
 - **Shows what goes wrong.** Delays, cancellations, platforms and the time you have to change.

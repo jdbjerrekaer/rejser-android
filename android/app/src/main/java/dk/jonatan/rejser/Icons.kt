@@ -24,6 +24,9 @@ object Icons {
     const val WALK = '\uE005'
     private const val FERRY = '\uE006'
     private const val KEY = '\uE007'
+    private const val LATE = '\uE008'
+    private const val OLD = '\uE009'
+    private const val KEY_ON = '\uE00A'
     private const val END = '\uE00F'
 
     private class Look(val icon: Int, val word: String, val color: Int, val ink: Int = Color.WHITE)
@@ -36,6 +39,7 @@ object Icons {
         WALK to Look(R.drawable.ic_walk, "Gå", 0),
         FERRY to Look(R.drawable.ic_ferry, "Færge", Color.rgb(0x1F, 0x6F, 0xA8)),
         KEY to Look(0, "", Color.WHITE, dark),
+        KEY_ON to Look(0, "", Color.rgb(0x1D, 0x4F, 0x91)),
     )
 
     private fun kind(line: String) = when (line.substringBefore(' ')) { "Bus", "Flextur" -> BUS; "Metro" -> METRO; "Letbane" -> TRAM; "Færge" -> FERRY; else -> TRAIN }
@@ -47,21 +51,28 @@ object Icons {
         val rest = if (first in setOf("Bus", "Tog", "Metro", "Letbane", "Færge")) line.removePrefix(first).trim() else line
         return "${kind(line)}" + rest.ifEmpty { line }.replace(' ', '\u00a0') + END
     }
-    fun key(name: String) = "$KEY$name$END"
+    fun key(name: String, on: Boolean = false) = "${if (on) KEY_ON else KEY}$name$END"
+    /** A time that no longer counts. */
+    fun old(text: String) = "$OLD$text$END"
+    fun badged(text: String) = text.any { it in all }
+    /** "19:55" in red with the planned "19:53" struck out after it. */
+    fun moved(now: String, planned: String) = "$LATE$now$END\u00a0$OLD$planned$END"
 
     /** What a screen reader says. */
-    fun words(text: String) = all.entries.fold(text) { s, (c, v) -> s.replace("$c", if (v.word.isEmpty()) "" else v.word + " ") }.replace("$END", "").replace(" \u00a0", " ")
+    fun words(text: String) = all.entries.fold(text) { s, (c, v) -> s.replace("$c", if (v.word.isEmpty()) "" else v.word + " ") }.replace("$LATE", "").replace("$OLD", "planlagt ").replace("$END", "").replace(" \u00a0", " ")
 
-    fun draw(context: Context, text: String): CharSequence {
-        if (text.none { it in all || it in ARROWS }) return text
+    /** [off]: badges in grey, for what does not run. */
+    fun draw(context: Context, text: String, off: Boolean = false): CharSequence {
+        if (text.none { it in all || it in ARROWS || it == LATE || it == OLD }) return text
         return SpannableString(text).apply {
             var badged = 0
             text.forEachIndexed { i, c ->
                 if (c in ARROWS && i >= badged) setSpan(Arrow(), i, i + 1, 0)
+                if (c == LATE || c == OLD) setSpan(Moved(context, c == OLD), i, text.indexOf(END, i) + 1, 0)
                 val look = all[c] ?: return@forEachIndexed
                 val end = if (c == WALK) i + 1 else text.indexOf(END, i) + 1
                 badged = end
-                if (end > i) setSpan(Badge(context, look, c == KEY), i, end, 0)
+                if (end > i) setSpan(Badge(context, look, c == KEY, off), i, end, 0)
             }
         }
     }
@@ -83,10 +94,20 @@ object Icons {
         override fun draw(c: Canvas, t: CharSequence, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) = arrow(c, t[s] == '←', x, y, p)
     }
 
-    private class Badge(private val context: Context, private val look: Look, private val key: Boolean) : ReplacementSpan() {
+    private class Moved(private val context: Context, private val old: Boolean) : ReplacementSpan() {
+        private fun words(t: CharSequence, s: Int, e: Int) = t.subSequence(s + 1, e - 1).toString()
+        private fun paint(p: Paint) = Paint(p).apply {
+            color = context.getColor(if (old) R.color.muted else R.color.late)
+            if (old) { textSize = p.textSize * 14 / 18; typeface = Typeface.DEFAULT; isStrikeThruText = true }
+        }
+        override fun getSize(p: Paint, t: CharSequence, s: Int, e: Int, fm: Paint.FontMetricsInt?) = Math.ceil(paint(p).measureText(words(t, s, e)).toDouble()).toInt()
+        override fun draw(c: Canvas, t: CharSequence, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) = c.drawText(words(t, s, e), x, y.toFloat(), paint(p))
+    }
+
+    private class Badge(private val context: Context, private val look: Look, private val key: Boolean, private val off: Boolean) : ReplacementSpan() {
         private val dp = context.resources.displayMetrics.density
         private val plain = look.color == 0
-        private fun paint(p: Paint) = Paint(p).apply { typeface = Typeface.DEFAULT_BOLD; textSize = p.textSize * 0.92f; isAntiAlias = true }
+        private fun paint(p: Paint) = Paint(p).apply { typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
         private fun words(t: CharSequence, s: Int, e: Int) = if (plain) "" else t.subSequence(s + 1, e - 1).toString()
         private fun icon(p: Paint) = if (look.icon == 0) 0f else p.textSize * 1.12f
 
@@ -98,13 +119,11 @@ object Icons {
 
         override fun draw(c: Canvas, t: CharSequence, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) {
             val size = p.textSize
-            var ink = look.ink
+            val ink = if (plain) p.color else if (off) Color.WHITE else look.ink
             var at = x
-            if (plain) ink = p.color else {
+            if (!plain) {
                 val box = RectF(x, y - size * 1.04f, x + getSize(p, t, s, e, null), y + size * 0.34f)
-                val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = look.color }
-                // On the blue card a dark badge would sink in, so it turns white there.
-                if (Color.red(p.color) > 200 && ink == Color.WHITE) { ink = look.color; fill.color = Color.WHITE }
+                val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = if (off) Color.rgb(0x7B, 0x84, 0x90) else look.color }
                 c.drawRoundRect(box, 5 * dp, 5 * dp, fill)
                 if (key) c.drawRoundRect(box.apply { inset(dp / 2, dp / 2) }, 5 * dp, 5 * dp, fill.apply { style = Paint.Style.STROKE; strokeWidth = dp; color = Color.rgb(0xB4, 0xBD, 0xC9) })
                 at += 5 * dp
@@ -131,7 +150,7 @@ class Rail(context: Context, attrs: AttributeSet) : View(context, attrs) {
     fun set(above: Int, below: Int, stop: Boolean) { this.above = above; this.below = below; this.stop = stop; invalidate() }
 
     override fun onDraw(c: Canvas) {
-        val x = width / 2f; val y = 18 * dp
+        val x = width / 2f; val y = 18.5f * dp
         part(c, x, 0f, if (below == 0) y else if (stop) y else height / 2f, above)
         part(c, x, if (stop) y else height / 2f, height.toFloat(), below)
         if (!stop) return

@@ -39,7 +39,7 @@ class MainActivity : Activity() {
     private class Row(
         val name: String, val sub: String = "", val right: String = "", val alert: String = "",
         val call: Call? = null, val showsClock: Boolean = false, val cancelled: Boolean = false, val strong: Boolean = false, val quiet: Boolean = false,
-        val number: String = "", val rail: Triple<Int, Int, Boolean>? = null, val big: String = "", val place: String = "", val head: String = "",
+        val number: String = "", val rail: Triple<Int, Int, Boolean>? = null, val big: String = "", val place: String = "", val head: String = "", val chain: String = "", val later: List<Trip> = emptyList(),
         val key: String = name + sub, val okText: String = "", val hold: (() -> Unit)? = null, val ok: (() -> Unit)? = null,
     )
 
@@ -183,6 +183,12 @@ class MainActivity : Activity() {
             if (first) saved.routes.firstOrNull { Saved.key(it) == row?.key }?.let { leave(); screen = Screen.TRIPS; fromStart = true; from = it.first; to = it.second; turnAround() }
             return true
         }
+        val up = e.keyCode == KeyEvent.KEYCODE_DPAD_UP
+        if (reading() && (up || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
+            val more = if (up) list.canScrollVertically(-1) else list.canScrollVertically(1)
+            if (e.action == KeyEvent.ACTION_DOWN && more) list.setSelectionFromTop((list.firstVisiblePosition + if (up) -2 else 2).coerceIn(0, adapter.count - 1), 0)
+            return true
+        }
         val left = e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT
         if (left || e.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) when (screen) {
             Screen.TRIPS, Screen.DEPARTURES -> { if (first) page(before = left); return true }
@@ -212,6 +218,10 @@ class MainActivity : Activity() {
         }
         return super.dispatchKeyEvent(e)
     }
+
+    private var marked = 0
+    private val OFF = 0xFFB4BDC9.toInt() // the stretch that does not run
+    private fun reading() = screen == Screen.TRIP || screen == Screen.DEPARTURES && !list.isInTouchMode
 
     /** Four digits set the time: 0830 is the next time it is 08:30. */
     private fun typeTime(digit: Int) {
@@ -291,15 +301,16 @@ class MainActivity : Activity() {
             val next = trip?.let(::bigRow)
             val hold = { routeMenu(r) }; val ok = { go(r.first, r.second, start = true) }
             if (r == guess) {
-                val later = answer?.first.orEmpty().filter { t -> trip != null && t.start / 60_000 > trip.start / 60_000 && t.legs.none { it.cancelled } }.sortedBy { it.start }.map { Clock.hm(it.start) }.distinct().take(3)
-                Row(next?.name.orEmpty(), if (next != null && !recent) "Set kl. ${Clock.hm(seen)}, uden nye forsinkelser" else if (later.isEmpty()) "" else "Derefter " + later.joinToString(", "),
-                    next?.right.orEmpty(), next?.alert.orEmpty(), key = key, head = Icons.key(number) + "  " + name, big = next?.big.orEmpty(),
+                val later = answer?.first.orEmpty().filter { t -> trip != null && t.leaves / 60_000 > trip.leaves / 60_000 && t.start > now - 30_000 && t.legs.none { it.cancelled } }.sortedBy { it.leaves }.distinctBy { Clock.hm(it.leaves) + it.rides.first().line }.take(3)
+                Row(next?.name.orEmpty(), if (next != null && !recent) "Set kl. ${Clock.hm(seen)}, uden nye forsinkelser" else "", later = later,
+                    right = next?.right.orEmpty(), alert = next?.alert.orEmpty(), key = key, head = name, big = next?.big.orEmpty(),
+                    chain = next?.chain.orEmpty(),
                     place = next?.place ?: if (!online()) "Ingen forbindelse" else if (key in failed) "Rejsetjenesten svarer ikke" else if (recent) "Ingen rejser fundet" else "Henter næste afgang",
-                    number = number, okText = "OK = se rejser \u2003 * = modsat vej\n0 = ny rejse \u2003 Hold OK = flyt eller fjern", hold = hold, ok = ok)
-            } else Row(name, next?.takeIf { recent }?.let { n -> n.big + ", " + n.place.substringBefore(" fra ") }.orEmpty(), alert = next?.takeIf { recent }?.alert.orEmpty(), number = number, key = key,
-                okText = "OK eller $number = se rejser \u2003 * = modsat vej\nHold OK = flyt eller fjern", hold = hold, ok = ok)
+                    number = number, okText = "* = modsat vej \u2003 Hold OK = flyt, fjern", hold = hold, ok = ok)
+            } else Row(name, next?.takeIf { recent }?.let { n -> n.big + ", " + Icons.line(trip.rides.first().line) }.orEmpty(), alert = next?.takeIf { recent }?.alert.orEmpty(), number = number, key = key,
+                okText = "* = modsat vej \u2003 Hold OK = flyt, fjern", hold = hold, ok = ok)
         }
-        return rows.sortedBy { it.key != guess?.let(Saved::key) } + Row("Ny rejse", number = "0", okText = "OK eller 0 = ny rejse") { newTrip(clear = true) }
+        return rows.sortedBy { it.key != guess?.let(Saved::key) } + Row("Ny rejse", number = "0", okText = "OK = ny rejse") { newTrip(clear = true) }
     }
 
     // ---- New trip
@@ -462,7 +473,7 @@ class MainActivity : Activity() {
         // The last answer for this trip shows at once, and is all there is without a connection.
         if (forTrips && at == null && cursor == null && trips.items.isEmpty()) saved.kept(a, b!!)?.let { old ->
             runCatching { Transitous.parseTrips(old.first, nameA, nameB) }.onSuccess { p ->
-                val left = p.items.filter { it.rides.isNotEmpty() && leaves(it) > System.currentTimeMillis() - 30_000 }
+                val left = p.items.filter { it.rides.isNotEmpty() && it.leaves > System.currentTimeMillis() - 30_000 }
                 if (left.isNotEmpty()) { trips = Page(left, "", ""); savedAnswer = true; fetched = old.second }
             }
         }
@@ -548,45 +559,57 @@ class MainActivity : Activity() {
     }
 
     /** The next one she can take, shown large. */
-    private fun leaves(t: Trip) = t.rides.firstOrNull()?.from?.time ?: t.start
+    /** When the bus itself leaves, never when she must leave the door: those two side by side read as a wrong delay. */
+    private fun times(t: Trip): String {
+        val first = t.rides.firstOrNull()?.from
+        val now = Clock.hm(t.leaves)
+        return (if (first != null && first.late != 0L) Icons.moved(now, Clock.hm(first.planned)) else now) + " → " + Clock.hm(t.end)
+    }
     /** The service only knows trips from now on, but the bus she is walking to is still hers. */
-    private fun carry(old: List<Trip>, new: List<Trip>): List<Trip> { val now = System.currentTimeMillis(); return old.filter { o -> o.start < now && leaves(o) > now - 30_000 && new.none { it.key == o.key } } + new }
+    private fun carry(old: List<Trip>, new: List<Trip>): List<Trip> { val now = System.currentTimeMillis(); return old.filter { o -> o.start < now && o.leaves > now - 30_000 && new.none { it.key == o.key } }.plus(new).sortedBy { it.leaves } }
 
-    private fun nextTrip(all: List<Trip>, now: Long) = all.firstOrNull { t -> t.rides.isNotEmpty() && leaves(t) > now - 30_000 && t.legs.none { it.cancelled } }
+    private val offered = HashSet<String>() // trips she saw while she could still walk to them
+    private fun nextTrip(all: List<Trip>, now: Long): Trip? {
+        val left = all.filter { t -> t.rides.isNotEmpty() && t.leaves > now - 30_000 && t.legs.none { it.cancelled } }
+        // Too late to walk to, unless she is probably on her way already. There first, not just off first.
+        return left.filter { !walksFirst(it) || it.start > now - 30_000 || it.key in offered }.ifEmpty { left }.minByOrNull { it.end }
+    }
 
     private fun chain(t: Trip) = t.legs.filterIndexed { i, l -> l.line.isNotEmpty() || (i == 0 && walksFirst(t)) }
         .joinToString("\u00a0› ") { l -> if (l.line.isEmpty()) Icons.WALK + "\u00a0" + Clock.duration(l.to.time - l.from.time).replace(' ', '\u00a0') else Icons.line(l.line) }
-    private fun walksFirst(t: Trip) = t.legs.first().let { it.line.isEmpty() && it.to.time - it.from.time >= 3 * 60_000 }
+    private fun walksFirst(t: Trip) = t.legs.first().let { it.line.isEmpty() && it.to.time - it.from.time >= 30_000 } // rounds to a minute or more
 
     private fun bigRow(t: Trip): Row {
         val r = tripRow(t); val first = t.rides.first().from
-        // "Gå om" until she must leave; for a short walk, or when she is on her way, the time until the bus.
+        // "Gå om" until she must leave; with no walk, or when she is on her way, the time until the bus.
         val go = walksFirst(t) && t.start > System.currentTimeMillis() - 30_000
+        if (go) offered += t.key
         val target = if (go) t.start else first.time
-        val wait = (target - System.currentTimeMillis()) / 60_000
-        val walk = t.legs.first().let { it.line.isEmpty() && (it.meters >= 20 || it.to.time > it.from.time) }
+        val wait = target / 60_000 - System.currentTimeMillis() / 60_000 // between the clock times she sees
         val at = track(first, t.rides.first().bus)
-        val line = t.rides.first().line
         return Row(
-            r.name, if (t.rides.size > 1) "Skift til " + t.rides.drop(1).joinToString("\u00a0› ") { Icons.line(it.line) } else "", r.right, r.alert, strong = true, key = r.key, ok = r.ok,
+            r.name, right = r.right, alert = r.alert, strong = true, key = r.key, ok = r.ok,
             big = ((if (go) "Gå " else "") + if (wait > 59) "kl. " + Clock.hm(target) else if (wait <= 0) "nu" else "om $wait min").replaceFirstChar { it.uppercase() },
-            place = Icons.line(line) + (if (walk) " fra ${first.stop} kl. ${Clock.hm(first.time)}" else "") + listOfNotNull(at.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.lowercase() }, nextDay(t.start)).joinToString("") { ", $it" },
+            chain = chain(t),
+            place = listOfNotNull((if (go) "Til " else "Kører fra ") + first.stop, at.takeIf { it.isNotEmpty() }?.replace(' ', '\u00a0')?.replaceFirstChar { it.lowercase() }, nextDay(t.leaves)).joinToString(", ").replaceFirstChar { it.uppercase() },
         )
     }
 
     private fun tripRow(t: Trip): Row {
-        val length = Clock.duration(t.end - t.start)
+        val length = Clock.duration(t.end - t.leaves)
         val first = t.rides.firstOrNull() ?: return Row("Gå hele vejen", right = length, key = "walk")
-        val late = (first.from.time - first.from.planned) / 60_000
-        val wait = ((if (walksFirst(t)) t.start else leaves(t)) - System.currentTimeMillis()) / 60_000
+        val off = t.rides.filter { it.cancelled }
+        if (off.isNotEmpty()) return Row(Clock.hm(t.leaves) + " → " + Clock.hm(t.end), chain(t), cancelled = true, strong = true, key = t.key,
+            alert = if (t.rides.size > 1) off.joinToString(" og ") { it.line } + " kører ikke" else "") { trip = t; screen = Screen.TRIP; show(first = true) }
+        val wait = (if (walksFirst(t)) t.start else t.leaves) / 60_000 - System.currentTimeMillis() / 60_000
         val where = listOfNotNull(
-            nextDay(t.start),
-            if (wait in 0..59) (if (wait == 0L) "nu" else "om $wait min") else null,
+            nextDay(t.leaves),
+            if (wait in 0..59) (if (walksFirst(t)) "gå " else "") + (if (wait == 0L) "nu" else "om $wait min") else null,
             track(first.from, first.bus).takeIf { it.isNotEmpty() }?.replaceFirstChar { it.lowercase() },
         ).joinToString(", ").replaceFirstChar { it.uppercase() }
         return Row(
-            Clock.hm(t.start) + " → " + Clock.hm(t.end), chain(t) + if (where.isEmpty()) "" else "\n$where", length,
-            alert = if (t.legs.any { it.cancelled }) "Aflyst" else if (late > 0) "${first.line} er $late min forsinket" else "",
+            times(t), chain(t) + if (where.isEmpty()) "" else "\n$where", length,
+            alert = if (first.from.late > 0) "${first.from.late} min forsinket" else if (first.from.late < 0) "Kører ${-first.from.late} min før tid" else "",
             strong = true, key = t.key,
         ) { trip = t; screen = Screen.TRIP; show(first = true) }
     }
@@ -595,17 +618,19 @@ class MainActivity : Activity() {
 
     private fun track(c: Call, bus: Boolean) = if (c.track.isEmpty()) "" else (if (bus) "Plads " else "Spor ") + c.track
 
+    private fun toward(name: String) = if (name.isEmpty() || name.startsWith("via ")) name else "mod\u00a0" + name.replace(" St.", "\u00a0St.")
+
     private fun tripRows(t: Trip): List<Row> = t.legs.flatMapIndexed { i, l ->
         if (l.line.isNotEmpty()) return@flatMapIndexed listOf(
-            Row(l.from.stop, Icons.line(l.line) + (if (l.toward.isEmpty()) "" else if (l.toward.startsWith("via ")) " " + l.toward else " mod " + l.toward) + "\n" + Clock.duration(l.to.time - l.from.time), track(l.from, l.bus), call = l.from, showsClock = true, cancelled = l.cancelled, key = "$i a", rail = Triple(if (i == 0) 0 else Rail.WALK, Icons.color(l.line), true)),
-            Row(l.to.stop, "Stå af", track(l.to, l.bus), call = l.to, showsClock = true, cancelled = l.cancelled, key = "$i b", rail = Triple(Icons.color(l.line), if (i == t.legs.lastIndex) 0 else Rail.WALK, true)),
+            Row(l.from.stop, Icons.line(l.line) + toward(l.toward).let { if (it.isEmpty()) "" else " $it" } + "\n" + Clock.duration(l.to.time - l.from.time), track(l.from, l.bus), call = l.from, showsClock = true, cancelled = l.cancelled, key = "$i a", rail = Triple(if (i == 0) 0 else Rail.WALK, if (l.cancelled) OFF else Icons.color(l.line), true)),
+            Row(l.to.stop, "Stå af", track(l.to, l.bus), call = l.to, showsClock = true, cancelled = l.cancelled, key = "$i b", rail = Triple(if (l.cancelled) OFF else Icons.color(l.line), if (i == t.legs.lastIndex) 0 else Rail.WALK, true)),
         )
         val before = t.legs.getOrNull(i - 1); val after = t.legs.getOrNull(i + 1)
         val walk = if (l.meters < 20) "" else "Gå " + if (l.meters < 1000) "${l.meters} m" else String.format(java.util.Locale("da"), "%.1f km", l.meters / 1000.0)
         val name = if (before != null && after != null) {
-            val wait = Clock.duration(after.from.time - before.to.time)
+            val wait = Clock.duration(after.from.time - before.to.time).replace(' ', '\u00a0')
             if (after.from.stop == before.to.stop) "Skift, $wait"
-            else walk.ifEmpty { "Gå" } + " til ${after.from.stop}, $wait til skift"
+            else walk.ifEmpty { "Gå" } + " til ${after.from.stop}, $wait\u00a0til\u00a0skift"
         }
             else walk.ifEmpty { "Gå" } + ", " + Clock.duration(l.to.time - l.from.time)
         listOfNotNull(
@@ -614,7 +639,7 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun departureRow(d: Departure) = Row(Icons.line(d.line), listOfNotNull(d.toward, nextDay(d.call.time)?.replaceFirstChar { it.uppercase() }).joinToString("\n"), track(d.call, d.bus), call = d.call, showsClock = true, cancelled = d.cancelled,
+    private fun departureRow(d: Departure) = Row(Icons.line(d.line), listOfNotNull(toward(d.toward), nextDay(d.call.time)?.replaceFirstChar { it.uppercase() }).joinToString("\n"), track(d.call, d.bus), call = d.call, showsClock = true, cancelled = d.cancelled,
         key = d.line + d.toward + d.call.planned)
 
     // ---- Drawing
@@ -628,10 +653,14 @@ class MainActivity : Activity() {
             Screen.TRIP -> tripRows(trip!!)
             Screen.DEPARTURES -> paged(departures.items.map(::departureRow), departures.earlier, departures.later, "Ingen afgange fundet")
         }
+        for (id in listOf(R.id.header, R.id.rule)) findViewById<View>(id).visibility = if (screen == Screen.START) View.GONE else View.VISIBLE
+        // Stops and departures cannot be opened, so they get no marker. The arrows only scroll there.
+        val marks = if (reading()) R.drawable.no_focus else if (screen == Screen.START) R.drawable.row_home else R.drawable.row_focus
+        if (marks != marked) { marked = marks; list.setSelector(marks) }
         findViewById<View>(R.id.fields).visibility = if (home) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.credit).visibility = if (screen == Screen.START || home && query().isEmpty()) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.credit).visibility = if (home && query().isEmpty()) View.VISIBLE else View.GONE
         val a = from?.let(saved::name).orEmpty(); val b = to?.let(saved::name).orEmpty()
-        findViewById<TextView>(R.id.title).text = Icons.draw(this, when (screen) { Screen.START -> Clock.minuteOfDay(System.currentTimeMillis()).let { if (it in 300..599) "Godmorgen" else if (it in 600..1079) "Goddag" else "Godaften" }; Screen.SEARCH -> if (setup) "Hvor bor og arbejder du?" else "Ny rejse"; Screen.DEPARTURES -> "Afgange fra $a"; else -> "$a → " + if (b.length <= 20) b.replace(' ', '\u00a0') else b }) // "Aarhus H" stays on one line
+        findViewById<TextView>(R.id.title).text = Icons.draw(this, when (screen) { Screen.START -> getString(R.string.app_name); Screen.SEARCH -> if (setup) "Hvor bor og arbejder du?" else "Ny rejse"; Screen.DEPARTURES -> "Afgange fra $a"; else -> "$a → " + if (b.length <= 20) b.replace(' ', '\u00a0') else b }) // "Aarhus H" stays on one line
         findViewById<TextView>(R.id.status).text = when {
             busy && home -> "Søger"
             busy -> "Henter"
@@ -645,13 +674,15 @@ class MainActivity : Activity() {
         line.visibility = if (home || screen == Screen.START) View.GONE else View.VISIBLE
         line.text = Icons.draw(this, when {
             digits.isNotEmpty() -> "Kl. " + digits.padEnd(4, '_').let { it.take(2) + ":" + it.drop(2) }
-            screen == Screen.TRIP && t != null -> Clock.hm(t.start) + " → " + Clock.hm(t.end) + ", " + Clock.duration(t.end - t.start) +
+            screen == Screen.TRIP && t != null -> (if (t.rides.any { it.cancelled }) "Aflyst  " + Icons.old(Clock.hm(t.leaves)) + " → " + Icons.old(Clock.hm(t.end)) else times(t) + ", " + Clock.duration(t.end - t.leaves)) +
                 if (problem.isNotEmpty() || savedAnswer) "\nUden nye forsinkelser" else ""
             savedAnswer -> (if (problem.isEmpty()) "" else "$problem. ") + "Set kl. ${Clock.hm(fetched)}"
             problem.isNotEmpty() && rows.size > 1 -> problem
-            at == null -> "Afgang nu"
+            at == null -> ""
             else -> "Afgang " + (if (Clock.tomorrow(at, now)) "i morgen" else "i dag") + " kl. " + Clock.hm(at)
         })
+        line.setTextColor(getColor(if (screen == Screen.TRIP && t?.rides.orEmpty().any { it.cancelled }) R.color.late else R.color.accent))
+        if (line.text.isEmpty()) line.visibility = View.GONE
         for ((id, f, words) in listOf(Triple(R.id.fromLabel, fromField, "Hjem" to getString(R.string.from)), Triple(R.id.toLabel, toField, "Arbejde" to getString(R.string.to)))) {
             findViewById<TextView>(id).text = if (setup) words.first else words.second
             f.setPadding(((if (setup) 78 else 46) * resources.displayMetrics.density).toInt(), 0, f.paddingRight, 0)
@@ -663,8 +694,12 @@ class MainActivity : Activity() {
             if (!list.hasFocus()) list.requestFocus()
             if (first) {
                 val p = when (screen) { Screen.START -> 0; Screen.TRIPS -> rows.indexOfFirst { it.big.isNotEmpty() }; else -> if (rows.firstOrNull()?.key == "earlier") 1 else 0 }
-                // What comes before it, like a cancelled train, stays in view.
-                if (p > 0) list.setSelectionFromTop(p, ((if (screen == Screen.TRIPS) 84 else 56) * resources.displayMetrics.density).toInt()) else list.setSelection(0)
+                // The one before it, like a cancelled train, stays in view, and whole.
+                if (p > 0) {
+                    val above = adapter.getView(p - 1, null, list)
+                    above.measure(View.MeasureSpec.makeMeasureSpec(list.width - list.paddingLeft - list.paddingRight, View.MeasureSpec.EXACTLY), 0)
+                    list.setSelectionFromTop(p, above.measuredHeight)
+                } else list.setSelection(0)
             }
         }
         ui.post { showKeys() } // after the list has settled on its new selection
@@ -676,16 +711,17 @@ class MainActivity : Activity() {
         val top = adapter.rows.firstOrNull()
         val hint = when {
             digits.isNotEmpty() -> "Skriv fire tal, fx 0830"
-            screen == Screen.TRIP -> listOfNotNull("← forrige".takeIf { beside(-1) != null }, "→ næste rejse".takeIf { beside(1) != null }).joinToString(" \u2003 ").let { if (it.isEmpty()) it else it + "\n" } + "Tilbage = alle rejser"
+            screen == Screen.TRIP -> listOfNotNull("← forrige".takeIf { beside(-1) != null }, "→ næste".takeIf { beside(1) != null }).joinToString(" \u2003 ")
             row?.quiet == true && list.hasFocus() -> row.okText
             (screen == Screen.TRIPS || screen == Screen.DEPARTURES) && row != null -> listOfNotNull(
-                "← tidligere".takeIf { cursor(before = true).isNotEmpty() }, "→ senere".takeIf { cursor(before = false).isNotEmpty() }, "* modsat".takeIf { screen == Screen.TRIPS }, "# afgange".takeIf { screen == Screen.TRIPS && from?.isStop == true },
-            ).joinToString(" \u2003 ") + (if (screen == Screen.TRIPS) "\nOK = se rejsen \u2003 " else "\n") + "0830 = vælg tid"
+                "← eller → = flere".takeIf { (cursor(before = true) + cursor(before = false)).isNotEmpty() }, "* modsat".takeIf { screen == Screen.TRIPS }, "# afgange".takeIf { screen == Screen.TRIPS && from?.isStop == true },
+            "0830 = tid",
+            ).joinToString(" \u2003 ")
             list.hasFocus() -> row?.okText.orEmpty()
             screen != Screen.SEARCH -> ""
             else -> listOf(
                 when {
-                    query().isNotEmpty() -> if (top?.ok == null) "" else if (top.quiet) top.okText else "OK = " + top.name
+                    query().isNotEmpty() -> if (top?.ok == null) "" else if (top.quiet) top.okText else "OK = vælg"
                     chosen(active) == null -> if (!setup && active == toField && from?.isStop == true && active.text.isEmpty()) "OK = afgange" else ""
                     from != null && to != null -> "OK = se rejser"
                     else -> "OK = videre"
@@ -696,11 +732,24 @@ class MainActivity : Activity() {
         }
         // "OK = vælg" becomes the key itself and what it does.
         val drawn = hint.split("\n").joinToString("\n") { l ->
-            l.split(" \u2003 ").joinToString("   ") { part ->
+            l.split(" \u2003 ").joinToString("  ") { part ->
                 val at = part.indexOf(" = ")
                 val names = if (at >= 0) part.take(at).split(" eller ") else if (part.take(1) in setOf("←", "→", "*", "#")) listOf(part.take(1)) else emptyList()
                 if (names.isEmpty()) part else names.joinToString(" ") { Icons.key(it) } + "\u00a0" + (if (at >= 0) part.drop(at + 3) else part.drop(2)).replace(' ', '\u00a0')
             }
+        }
+        // While she types, the suggestion that OK takes is marked in the list.
+        val pick = screen == Screen.SEARCH && query().isNotEmpty() && active.hasFocus() && !list.isInTouchMode && top?.ok != null && !top.quiet
+        for (i in 0 until list.childCount) list.getChildAt(i).apply {
+            val l = paddingLeft; val t = paddingTop; val r = paddingRight; val b = paddingBottom
+            background = if (pick && list.firstVisiblePosition + i == 0) getDrawable(R.drawable.row_pick) else null
+            setPadding(l, t, r, b) // a background with an inset brings its own padding
+        }
+        if (screen == Screen.START) for (i in 0 until list.childCount) {
+            val number = adapter.rows.getOrNull(list.firstVisiblePosition + i)?.number.orEmpty()
+            val view = list.getChildAt(i).let { it.findViewById<TextView>(R.id.number) ?: it.findViewById(R.id.time) }
+            val text = Icons.key(number, on = list.hasFocus() && !list.isInTouchMode && list.firstVisiblePosition + i == list.selectedItemPosition)
+            if (number.isNotEmpty() && view.text.toString() != text) view.text = Icons.draw(this, text)
         }
         keys.text = Icons.draw(this, drawn); keys.contentDescription = hint
         keys.visibility = if (keys.text.isEmpty() || list.isInTouchMode) View.GONE else View.VISIBLE
@@ -725,16 +774,29 @@ class MainActivity : Activity() {
         override fun getItemId(position: Int) = position.toLong()
 
         private fun large(r: Row) = r.big.isNotEmpty() || r.head.isNotEmpty()
-        override fun getViewTypeCount() = 2
-        override fun getItemViewType(position: Int) = if (large(rows[position])) 1 else 0
+        override fun getViewTypeCount() = 3
+        // A text view that once held a badge keeps the taller line on old Android, so those rows are not reused for plain ones.
+        override fun getItemViewType(position: Int) = rows[position].let { if (large(it)) 1 else if (Icons.badged(it.name + it.sub)) 2 else 0 }
 
         override fun getView(position: Int, old: View?, parent: ViewGroup): View {
             val r = rows[position]
             val v = old ?: layoutInflater.inflate(if (large(r)) R.layout.row_next else R.layout.row, parent, false)
-            fun set(id: Int, text: String) = v.findViewById<TextView>(id).also { it.text = Icons.draw(this@MainActivity, text); it.contentDescription = Icons.words(text).replace("Gå Gå", "Gå"); it.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE }
+            fun set(id: Int, text: String) = v.findViewById<TextView>(id).also { it.text = Icons.draw(this@MainActivity, text, off = r.cancelled); it.contentDescription = Icons.words(text).replace("Gå Gå", "Gå"); it.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE }
             if (large(r)) {
+                set(R.id.number, if (r.number.isEmpty()) "" else Icons.key(r.number))
                 set(R.id.head, r.head)
-                set(R.id.big, r.big); set(R.id.name, r.name); set(R.id.right, r.right); set(R.id.place, r.place); set(R.id.sub, r.sub); set(R.id.alert, r.alert)
+                set(R.id.big, r.big); set(R.id.name, r.name); set(R.id.right, r.right); set(R.id.chain, r.chain); set(R.id.place, r.place); set(R.id.sub, r.sub); set(R.id.alert, r.alert)
+                v.findViewById<LinearLayout>(R.id.later).apply {
+                    visibility = if (r.later.isEmpty()) View.GONE else View.VISIBLE
+                    removeAllViews()
+                    for (t in r.later) layoutInflater.inflate(R.layout.later, this, false).let { line ->
+                        val first = t.rides.first()
+                        line.findViewById<TextView>(R.id.time).run { text = Clock.hm(t.leaves); if (first.from.late > 0) setTextColor(getColor(R.color.late)) }
+                        line.findViewById<TextView>(R.id.name).run { val s = Icons.line(first.line) + if (first.from.late > 0) "  +${first.from.late} min" else ""; text = Icons.draw(this@MainActivity, s); contentDescription = Icons.words(s) }
+                        line.findViewById<TextView>(R.id.right).run { text = Icons.draw(this@MainActivity, "→ " + Clock.hm(t.end)) }
+                        addView(line)
+                    }
+                }
                 return v
             }
             (v as LinearLayout).gravity = if (r.showsClock) Gravity.TOP else Gravity.CENTER_VERTICAL
@@ -743,22 +805,29 @@ class MainActivity : Activity() {
             (v.findViewById<View>(R.id.clock).layoutParams as LinearLayout.LayoutParams).gravity = if (r.number.isNotEmpty() && r.sub.isEmpty()) Gravity.CENTER_VERTICAL else Gravity.TOP
             v.findViewById<View>(R.id.clock).layoutParams.width = ((if (r.number.isEmpty()) 56 else 36) * resources.displayMetrics.density).toInt()
             v.findViewById<Rail>(R.id.rail).apply { visibility = if (r.rail == null) View.GONE else View.VISIBLE; r.rail?.let { set(it.first, it.second, it.third) } }
-            val moved = r.call != null && r.call.time / 60_000 != r.call.planned / 60_000
+            val moved = r.call != null && r.call.late != 0L && !r.cancelled
+            fun TextView.strike(on: Boolean) { paintFlags = if (on) paintFlags or Paint.STRIKE_THRU_TEXT_FLAG else paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv() }
             set(R.id.time, r.call?.let { Clock.hm(it.time) } ?: r.number).apply {
-                setTextColor(getColor(if (moved || r.cancelled) R.color.late else if (r.number.isNotEmpty()) R.color.accent else R.color.text))
-                textSize = if (r.number.isEmpty()) 17f else 18f
+                setTextColor(getColor(if (moved) R.color.late else if (r.cancelled || r.quiet && screen == Screen.TRIP && trip?.rides.orEmpty().any { it.cancelled }) R.color.muted else if (r.number.isNotEmpty()) R.color.accent else R.color.text))
+                strike(r.cancelled)
                 if (r.number.isNotEmpty()) text = Icons.draw(this@MainActivity, Icons.key(r.number))
             }
             set(R.id.planned, if (moved) Clock.hm(r.call!!.planned) else "").paintFlags = Paint.STRIKE_THRU_TEXT_FLAG or Paint.ANTI_ALIAS_FLAG
-            set(R.id.name, r.name).apply {
-                setTextColor(getColor(if (r.quiet) R.color.muted else R.color.text))
+            set(R.id.name, r.name.replace("S-tog", "S\u2011tog")).apply {
+                setTextColor(getColor(if (r.quiet || r.cancelled) R.color.muted else R.color.text))
+                strike(r.cancelled && r.strong) // the times, not the name of a stop
                 setTypeface(null, if (r.strong) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-                textSize = if (r.strong || r.number.isNotEmpty()) 19f else if (r.quiet) 15f else 17f
-                setPadding(0, if (r.quiet && r.call != null) (2 * resources.displayMetrics.density).toInt() else 0, 0, 0) // on the same line as the larger time
+                textSize = if (r.quiet) 14f else 18f
+                setPadding(0, if (r.quiet && r.call != null) (4 * resources.displayMetrics.density).toInt() else 0, 0, 0) // on the same line as the larger time
             }
-            set(R.id.right, r.right)
-            set(R.id.sub, r.sub).apply { setTextColor(getColor(if (r.number.isEmpty()) R.color.muted else R.color.text)); textSize = if (r.number.isEmpty()) 14f else 16f }
-            set(R.id.alert, if (r.cancelled) "Aflyst" else r.alert)
+            // A cancelled one is grey and struck out, with the word where the eye lands.
+            set(R.id.right, if (r.cancelled) "Aflyst" else r.right).apply {
+                setTextColor(getColor(if (r.cancelled) R.color.late else R.color.text)); textSize = if (r.cancelled) 18f else 14f
+                setTypeface(null, if (r.cancelled) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                setPadding(paddingLeft, if (r.cancelled) 0 else (4 * resources.displayMetrics.density).toInt(), 0, 0)
+            }
+            set(R.id.sub, r.sub).apply { setTextColor(getColor(if (r.number.isEmpty()) R.color.muted else R.color.text)) }
+            set(R.id.alert, r.alert)
             return v
         }
     }

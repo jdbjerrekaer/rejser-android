@@ -16,11 +16,15 @@ import java.util.UUID
 data class Place(val id: String, val name: String, val area: String) {
     val isStop get() = !id.matches(Regex("""-?[\d.]+,-?[\d.]+"""))
 }
-data class Call(val stop: String, val time: Long, val planned: Long, val track: String)
+data class Call(val stop: String, val time: Long, val planned: Long, val track: String) {
+    /** Minutes late, counted between the two clock times she sees, so they always add up. */
+    val late get() = time / 60_000 - planned / 60_000
+}
 /** [line] is empty for walking. */
 data class Leg(val line: String, val toward: String, val from: Call, val to: Call, val meters: Int, val bus: Boolean, val cancelled: Boolean)
 data class Trip(val legs: List<Leg>, val start: Long, val end: Long) {
     val rides get() = legs.filter { it.line.isNotEmpty() }
+    val leaves get() = rides.firstOrNull()?.from?.time ?: start
     val key get() = rides.joinToString { it.line + it.from.stop + it.from.planned }
 }
 data class Departure(val line: String, val toward: String, val call: Call, val bus: Boolean, val cancelled: Boolean)
@@ -58,7 +62,7 @@ object Transitous {
         val trips = o.getJSONArray("itineraries").objects().map { trip(it, from, to) }
         // Walking all the way, when that is realistic.
         val walk = if (trips.isEmpty()) emptyList() else o.optJSONArray("direct")?.objects().orEmpty().map { trip(it, from, to) }.filter { it.end - it.start <= 30 * 60_000 }.take(1)
-        return Page(trips.distinctBy { it.key }.sortedWith(compareBy({ it.start }, { it.end })) + walk, o.optString("previousPageCursor"), o.optString("nextPageCursor"))
+        return Page(trips.distinctBy { it.key }.sortedWith(compareBy({ it.leaves }, { it.end })) + walk, o.optString("previousPageCursor"), o.optString("nextPageCursor"))
     }
 
     fun departures(stop: Place, time: Long?, cursor: String?): Page<Departure> {
