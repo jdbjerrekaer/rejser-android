@@ -1,0 +1,58 @@
+package dk.jonatan.rejser
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ClockTest {
+    private val now = 1798476000000 // 28 Dec 2026, 17:40 in Denmark
+
+    @Test fun typedTimeIsTheNextOne() {
+        assertEquals("17:40", Clock.hm(now))
+        assertEquals(now + 50 * 60_000, Clock.next("1830", now))
+        assertEquals(now, Clock.next("1740", now))
+        assertEquals("08:30", Clock.hm(Clock.next("0830", now)!!))
+        assertEquals(true, Clock.tomorrow(Clock.next("0830", now)!!, now))
+        for (bad in listOf("2460", "2400", "0860", "083")) assertNull(Clock.next(bad, now))
+    }
+    @Test fun durations() {
+        assertEquals("11 min", Clock.duration(11 * 60_000)); assertEquals("3 t 8 min", Clock.duration(188 * 60_000)); assertEquals("2 t", Clock.duration(120 * 60_000))
+    }
+    @Test fun names() {
+        assertEquals("Nørreport", Transitous.stopName("Nørreport (Aarhus Kom)")); assertEquals("Banegårdspladsen", Transitous.stopName("Via - Banegårdspladsen"))
+        assertEquals("Kongens Nytorv St. (Metro)", Transitous.stopName("Kongens Nytorv St.(Metro)")); assertEquals("Odense St.", Transitous.stopName("Odense st")); assertEquals("Aarhus H (Letbane)", Transitous.stopName("Aarhus H (Letbane)"))
+    }
+
+    @Test fun tripsKeepTheirNumber() {
+        val nine = (1..9).map { "$it" }
+        assertEquals(nine, Saved.numbered(nine, "3", { it }) { 0 })
+        assertEquals(nine.take(8) + "new", Saved.numbered(nine, "new", { it }) { 1 })
+        assertEquals(listOf("1", "2", "3", "new") + nine.drop(4), Saved.numbered(nine, "new", { it }) { if (it == "4") 0 else 5 })
+        assertEquals(listOf("1", "2"), Saved.numbered(listOf("1"), "2", { it }) { 0 })
+    }
+
+    @Test fun learnsTheCommute() {
+        val h = 3_600_000L; val monday = 1767571200000L // Mon 5 Jan 2026, 01:00 in Denmark
+        var uses = emptyList<Habit.Use>()
+        for (d in 0..4) { uses = Habit.add(uses, Habit.Use("work", monday + (d * 24 + 7) * h)); uses = Habit.add(uses, Habit.Use("home", monday + (d * 24 + 15) * h)) }
+        uses = Habit.add(uses, Habit.Use("mum", monday + (5 * 24 + 10) * h))
+        assertEquals("work", Habit.guess(uses, monday + (7 * 24 + 7) * h))
+        assertEquals("home", Habit.guess(uses, monday + (7 * 24 + 16) * h))
+        assertEquals("mum", Habit.guess(uses, monday + (12 * 24 + 10) * h))
+        assertEquals(uses, Habit.add(uses, uses[0].copy(time = uses[0].time + 60_000)))
+        assertEquals(null, Habit.guess(emptyList(), monday))
+    }
+
+    @Test fun daysAndRetiming() {
+        val h = 3_600_000L; val noon = 1767571200000L + 11 * h
+        assertEquals(null, Clock.day(noon + h, null, noon))
+        assertEquals("i morgen", Clock.day(noon + 20 * h, null, noon))
+        assertEquals("i går", Clock.day(noon - 13 * h, null, noon))
+        assertEquals("dagen før", Clock.day(noon, noon + 20 * h, noon))
+        val uses = listOf(Habit.Use("work", noon), Habit.Use("work", noon - 24 * h))
+        assertEquals(listOf(noon + 20 * h, noon - 24 * h), Habit.retime(uses, "work", noon + 60_000, noon + 20 * h).map { it.time })
+        assertEquals("norrebrogade", Habit.plain("Nørrebrogade"))
+    }
+
+    @Test fun namesOnAKeypad() = assertEquals(Habit.plain("Nørreport"), Habit.plain("norreport"))
+}

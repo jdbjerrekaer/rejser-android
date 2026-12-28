@@ -1,0 +1,6 @@
+<!-- Phones this old may lack the root certificate the service uses, so the app brings it. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors><certificates src="system" /><certificates src="@raw/isrg_root_x1" /></trust-anchors>
+    </base-config>
+</network-security-config>
