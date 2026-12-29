@@ -34,6 +34,12 @@ class Saved(private val context: Context) {
     fun travelsAt(from: Place, to: Place, at: Long) { uses = Habit.retime(uses, key(from to to), System.currentTimeMillis(), at); write() }
     /** Has a number, or can get one without taking it from another trip. */
     fun hasRoom(from: Place, to: Place) = routes.size < 9 || routes.any { key(it) == key(from to to) }
+    /** To work is number 1 and home again number 2, unless she has them already. */
+    fun commute(home: Place, work: Place) {
+        if (routes.any { key(it) == key(home to work) }) return
+        routes = (listOf(home to work, work to home) + routes).distinctBy(::key).take(9)
+        write()
+    }
     fun first(r: Pair<Place, Place>) { routes = listOf(r) + (routes - r); write() }
     fun rename(p: Place, name: String) {
         val old = names.entries.firstOrNull { it.value.equals(name, ignoreCase = true) }?.key

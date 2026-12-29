@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Rejser</string>
+    <string name="widget">Næste rejse</string>
     <string name="from">Fra</string>
     <string name="to">Til</string>
     <string name="from_hint">Stop eller adresse</string>

@@ -2,6 +2,7 @@ package dk.jonatan.rejser
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.Handler
@@ -68,6 +69,7 @@ class MainActivity : Activity() {
     private var leftAt = 0L
     private var viaTrips = false // departures opened from a trip list
     private var setup = false // asking for her home, then her work, one at a time
+    private var ready = false // just set up: the start screen says so, once
     private var eager = false // OK was pressed before the suggestions came
     private var guess: Pair<Place, Place>? = null // the trip shown large on the start screen
 
@@ -134,7 +136,7 @@ class MainActivity : Activity() {
         ui.post(tick)
     }
 
-    override fun onStop() { super.onStop(); leftAt = System.currentTimeMillis(); ui.removeCallbacks(tick); ui.removeCallbacks(seen) }
+    override fun onStop() { super.onStop(); leftAt = System.currentTimeMillis(); ready = false; ui.removeCallbacks(tick); ui.removeCallbacks(seen); Widget.refresh(this) }
     override fun onDestroy() { super.onDestroy(); asked++; net.shutdownNow() }
 
     /** Keeps "om 5 min" right, and the delays fresh while she looks at them. */
@@ -262,7 +264,7 @@ class MainActivity : Activity() {
         ui.removeCallbacks(seen); ui.postDelayed(seen, 5_000)
     }
     /** She looked at the large trip and needed nothing else, so the guess was right. */
-    private val seen = Runnable { val g = guess; if (screen == Screen.START && g != null && list.selectedItemPosition <= 0) saved.used(g.first, g.second) }
+    private val seen = Runnable { val g = guess; if (screen == Screen.START && !ready && g != null && list.selectedItemPosition <= 0) saved.used(g.first, g.second) }
 
     private fun peek() { if (online()) upcoming.refresh(guess) { if (screen == Screen.START) show() } }
 
@@ -377,8 +379,9 @@ class MainActivity : Activity() {
         if (a!!.id == b!!.id) { problem = "Vælg to forskellige steder"; show(); problem = ""; return }
         if (setup) {
             setup = false
-            if (saved.routes.none { Saved.key(it) == Saved.key(a to b) }) { saved.used(b, a); saved.first(a to b) } // both ways: 1 there, 2 back
-            return go(a, b, start = true)
+            ready = saved.routes.isEmpty()
+            saved.commute(a, b)
+            return start() // where she will be every time from now on
         }
         go(a, b)
     }
@@ -437,10 +440,6 @@ class MainActivity : Activity() {
     }
 
     // ---- Trips and departures
-
-    /** Asked first, because without a connection Android can take 20 seconds to say so. */
-    @Suppress("DEPRECATION")
-    private fun online() = getSystemService(ConnectivityManager::class.java).activeNetworkInfo?.isConnected == true
 
     /** Fetches for the screen we are on. [cursor] adds a page before or after what is shown. */
     private fun load(quiet: Boolean = false, cursor: String? = null, before: Boolean = false) {
@@ -546,6 +545,7 @@ class MainActivity : Activity() {
     private fun show(first: Boolean = false) {
         val searching = screen == Screen.SEARCH; val home = screen == Screen.START
         val t = trip.takeIf { screen == Screen.TRIP }
+        if (!home) ready = false
         val rows = when (screen) {
             Screen.START -> startRows()
             Screen.SEARCH -> searchRows()
@@ -553,7 +553,7 @@ class MainActivity : Activity() {
             Screen.TRIP -> lines.stops(trip!!)
             Screen.DEPARTURES -> paged(departures.items.map(lines::departure), departures.earlier, departures.later, "Ingen afgange fundet")
         }
-        for (id in listOf(R.id.header, R.id.rule)) visible(id, !home)
+        for (id in listOf(R.id.header, R.id.rule)) visible(id, !home || ready)
         visible(R.id.fields, searching)
         visible(R.id.fromBox, !setup || active == fromField); visible(R.id.toBox, !setup || active == toField)
         visible(R.id.credit, searching && query().isEmpty())
@@ -562,8 +562,8 @@ class MainActivity : Activity() {
         if (marks != this.marks) { this.marks = marks; list.setSelector(marks) }
         title.write(titleText(), stays = true)
         status.write(if (busy) (if (searching) "Søger" else "Henter") else if (searching) problem.ifEmpty { if (!setup) "" else if (active == fromField) "1 af 2" else "2 af 2" } else "", stays = true)
-        whenline.write(if (searching || home) "" else whenText(rows.size > 1))
-        whenline.setTextColor(getColor(if (t?.cancelled == true) R.color.late else R.color.accent))
+        whenline.write(if (searching) setupText() else if (home) "" else whenText(rows.size > 1))
+        whenline.setTextColor(getColor(if (searching) R.color.muted else if (t?.cancelled == true) R.color.late else R.color.accent))
         if (searching) for ((id, f, name) in listOf(Triple(R.id.fromLabel, fromField, if (setup) "Hjem" else getString(R.string.from)), Triple(R.id.toLabel, toField, if (setup) "Arbejde" else getString(R.string.to)))) {
             findViewById<TextView>(id).write(name)
             f.setPadding(((if (setup) 78 else 46) * resources.displayMetrics.density).toInt(), 0, f.paddingRight, 0)
@@ -585,11 +585,18 @@ class MainActivity : Activity() {
     private fun titleText(): String {
         val a = from?.let(saved::name).orEmpty(); val b = to?.let(saved::name).orEmpty()
         return when (screen) {
-            Screen.START -> getString(R.string.app_name)
+            Screen.START -> "Klar. Her er din næste rejse."
             Screen.SEARCH -> if (!setup) "Ny rejse" else if (active == fromField) "Hvor bor du?" else "Hvor arbejder du?"
             Screen.DEPARTURES -> "Afgange fra $a"
             else -> "$a → " + if (b.length <= 20) b.replace(' ', '\u00a0') else b // "Aarhus H" stays on one line
         }
+    }
+
+    /** Why we ask, and that the first answer is kept. Gone once she types, so the suggestions get the room. */
+    private fun setupText() = when {
+        !setup || saved.routes.isNotEmpty() || query().isNotEmpty() -> ""
+        active == fromField -> "Så finder appen din vej til arbejde og hjem igen."
+        else -> "Dit hjem er gemt. Nu mangler kun dit arbejde."
     }
 
     /** The line under the title: the time being typed, the open trip, or what is special about the list. */
@@ -620,7 +627,7 @@ class MainActivity : Activity() {
     private fun showKeys() {
         val hint = hint()
         keys.write(Icons.hint(hint), says = hint, stays = true)
-        keys.visibility = if (hint.isEmpty() || list.isInTouchMode) View.GONE else View.VISIBLE
+        keys.visibility = if (hint.isEmpty() || list.isInTouchMode && !setup) View.GONE else View.VISIBLE
         // While she types, the suggestion that OK takes is marked in the list.
         val top = adapter.rows.firstOrNull()
         val pick = screen == Screen.SEARCH && query().isNotEmpty() && active.hasFocus() && !list.isInTouchMode && top?.ok != null && !top.quiet
@@ -658,9 +665,13 @@ class MainActivity : Activity() {
         val ok = when {
             !empty -> if (top?.ok == null) "" else if (top.quiet) top.okText else "OK = vælg"
             chosen(active) == null -> if (setup) "Skriv adressen, og tryk OK" else if (canDepart() && active.text.isEmpty()) "OK = afgange" else ""
-            from != null && to != null && !(setup && active == fromField) -> "OK = se rejser"
+            from != null && to != null && !(setup && active == fromField) -> if (setup) "OK = færdig" else "OK = se rejser"
             else -> "OK = videre"
         }
         return listOf(ok, if (adapter.count > (if (empty) 0 else 1)) "Pil ned = se listen" else "")
     }
 }
+
+/** Asked first, because without a connection Android can take 20 seconds to say so. */
+@Suppress("DEPRECATION")
+fun Context.online() = getSystemService(ConnectivityManager::class.java).activeNetworkInfo?.isConnected == true

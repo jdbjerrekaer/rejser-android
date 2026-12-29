@@ -74,4 +74,15 @@ class ClockTest {
         assertEquals(2L, bus.from.late)
         assertEquals(bus.from.time, Trip(listOf(walk, bus), walk.from.time, bus.to.time).leaves) // not when she leaves the door
     }
+
+    @Test fun `the widget says walk until she must be out of the door, then when it leaves`() {
+        val at = 100 * 60_000L
+        val bus = Leg("Bus 26", "", Call("A", at, at, ""), Call("B", at + 600_000, at + 600_000, ""), 0, true, false)
+        val walk = Leg("", "", Call("Hjem", at - 300_000, at - 300_000, ""), bus.from, 400, false, false)
+        val lines = Lines({ null }) {}
+        val trip = Trip(listOf(walk, bus), walk.from.time, bus.to.time)
+        assertEquals(true to walk.from.time, lines.leave(trip, at - 400_000))
+        assertEquals(false to at, lines.leave(trip, at - 200_000))
+        assertEquals(false to at, lines.leave(Trip(listOf(bus), at, bus.to.time), at - 400_000))
+    }
 }

@@ -4,7 +4,10 @@ import java.util.Locale
 
 /** Says trips and departures as rows. [asked] is the time she chose, or null for now. [open] shows one trip. */
 class Lines(private val asked: () -> Long?, private val open: (Trip) -> Unit) {
-    private val offered = HashSet<String>() // trips she saw while she could still walk to them
+    private companion object {
+        /** Trips she saw while she could still walk to them, in the app or the widget. shortcut: gone when Android ends the app, save it if that shows. */
+        val offered = HashSet<String>()
+    }
 
     /** The next one she can take, shown large. */
     fun next(all: List<Trip>, now: Long): Trip? {
@@ -37,12 +40,14 @@ class Lines(private val asked: () -> Long?, private val open: (Trip) -> Unit) {
     private fun track(c: Call, bus: Boolean) = if (c.track.isEmpty()) "" else (if (bus) "Plads " else "Spor ") + c.track
     private fun toward(name: String) = if (name.isEmpty() || name.startsWith("via ")) name else "mod\u00a0" + name.replace(" St.", "\u00a0St.")
 
+    /** Whether she must still leave on foot, and when that is, or else when the bus leaves. */
+    fun leave(t: Trip, now: Long) = if (t.walksFirst && t.start > now - 30_000) true to t.start else false to t.leaves
+
     fun big(t: Trip): Row {
         val first = t.rides.first(); val now = System.currentTimeMillis()
         // "Gå om" until she must leave; with no walk, or when she is on her way, the time until the bus.
-        val go = t.walksFirst && t.start > now - 30_000
+        val (go, target) = leave(t, now)
         if (go) offered += t.key
-        val target = if (go) t.start else first.from.time
         val wait = target / 60_000 - now / 60_000 // between the clock times she sees
         return Row(
             times(t), right = length(t), alert = delay(t), strong = true, key = t.key,
