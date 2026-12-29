@@ -13,12 +13,12 @@
     </LinearLayout>
 
     <LinearLayout android:id="@+id/fields" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="vertical" android:paddingLeft="12dp" android:paddingRight="12dp" android:paddingBottom="6dp">
-        <FrameLayout android:layout_width="match_parent" android:layout_height="44dp">
+        android:orientation="vertical" android:divider="@drawable/gap" android:showDividers="middle" android:paddingLeft="12dp" android:paddingRight="12dp" android:paddingBottom="6dp">
+        <FrameLayout android:id="@+id/fromBox" android:layout_width="match_parent" android:layout_height="44dp">
             <EditText android:id="@+id/from" style="@style/Field" android:nextFocusDown="@+id/to" />
             <TextView android:id="@+id/fromLabel" style="@style/FieldLabel" android:text="@string/from" />
         </FrameLayout>
-        <FrameLayout android:layout_width="match_parent" android:layout_height="44dp" android:layout_marginTop="6dp">
+        <FrameLayout android:id="@+id/toBox" android:layout_width="match_parent" android:layout_height="44dp">
             <EditText android:id="@+id/to" style="@style/Field" android:nextFocusUp="@+id/from" android:nextFocusDown="@+id/list" />
             <TextView android:id="@+id/toLabel" style="@style/FieldLabel" android:text="@string/to" />
         </FrameLayout>

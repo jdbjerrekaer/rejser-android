@@ -11,13 +11,13 @@ The official Rejseplanen app needs Android 8. Rejser does the part you need ever
 
 - **Shows when to leave.** The trip you usually take at this time of day is large on the start screen, with the minutes until you must go and the next departures after it.
 - **Learns on the phone.** It counts which trips you use, when, and on weekdays or weekends. That stays on the phone.
-- **Asks for home and work once.** Then the trip there is number 1 and the way back is number 2.
+- **Asks for home, then for work.** One question at a time, and it asks again until it has both. Then the trip there is number 1 and the way back is number 2.
 - **Shows what goes wrong.** Delays, cancellations, platforms and the time you have to change.
 - **Works with a bad connection.** Without internet it shows the last trips it saw, and says when that was.
 
 It does not do tickets, prices, maps, GPS or "arrive by".
 
-![Setting home and work, searching for a stop, and the trips it finds](docs/search.png)
+![The first question, searching for work, and the trips it finds](docs/search.png)
 
 You can type `norreport` for Nørreport. The letters æ, ø and å take many presses on a number pad.
 
@@ -29,6 +29,7 @@ The grey line at the bottom of each screen says what the keys do right now.
 | --- | --- | --- |
 | Start | `1` to `9` | Opens that trip |
 | | `0` | New trip |
+| | `#` | Change home and work |
 | | `*` | The way back |
 | | Hold `OK` | Move or remove a trip |
 | Trips | `←` `→` | Earlier, later |
@@ -41,7 +42,7 @@ The grey line at the bottom of each screen says what the keys do right now.
 
 ## Status
 
-Version 0.1. It runs in an Android 6 emulator with the Folder2's screen size. It has not been tried on the real phone yet.
+Version 0.1. It runs in an Android 6 emulator with the Folder2's screen size. On the real phone it installs and opens; the rest has not been tried there yet.
 The app is in Danish only, and there is no finished download: you build it yourself.
 
 ## Build it

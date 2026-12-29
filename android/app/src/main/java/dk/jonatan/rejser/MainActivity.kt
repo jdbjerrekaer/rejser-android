@@ -67,7 +67,7 @@ class MainActivity : Activity() {
     private var asked = 0 // answers to older questions are dropped
     private var leftAt = 0L
     private var viaTrips = false // departures opened from a trip list
-    private var setup = false // the first time: her home and her work
+    private var setup = false // asking for her home, then her work, one at a time
     private var eager = false // OK was pressed before the suggestions came
     private var guess: Pair<Place, Place>? = null // the trip shown large on the start screen
 
@@ -90,7 +90,7 @@ class MainActivity : Activity() {
                 // From "Fra" too, Down goes to the list that belongs to it, not to "Til".
                 val toList = code == KeyEvent.KEYCODE_DPAD_DOWN && adapter.count > 0
                 if (toList && down) { list.requestFocus(); list.setSelection(0) }
-                isOk(code) || toList || (code == KeyEvent.KEYCODE_DPAD_UP && f == fromField) // nothing above; keeps the text marked
+                isOk(code) || toList || (code == KeyEvent.KEYCODE_DPAD_UP && (setup || f == fromField)) // nothing above; keeps the text marked
             }
             f.setOnFocusChangeListener { _, has ->
                 if (!has) return@setOnFocusChangeListener showKeys()
@@ -162,8 +162,8 @@ class MainActivity : Activity() {
             screen == Screen.DEPARTURES && viaTrips -> { screen = Screen.TRIPS; load() }
             screen != Screen.SEARCH -> if (fromStart) start() else newTrip(clear = false)
             query().isNotEmpty() && active.hasFocus() -> active.setText("")
-            setup && active.hasFocus() -> newTrip(clear = true)
             list.hasFocus() && !list.isInTouchMode -> active.requestFocus()
+            setup && active == toField -> askFor(fromField)
             saved.routes.isNotEmpty() -> start()
             else -> super.onBackPressed()
         }
@@ -172,9 +172,9 @@ class MainActivity : Activity() {
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val first = e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0
         val number = e.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9
-        if (screen == Screen.START && number) {
+        if (screen == Screen.START && (number || e.keyCode == KeyEvent.KEYCODE_POUND)) {
             // Like speed dial: the number in front of the line.
-            if (first) adapter.rows.firstOrNull { it.number == (e.keyCode - KeyEvent.KEYCODE_0).toString() }?.ok?.invoke()
+            if (first) adapter.rows.firstOrNull { it.number == if (number) "${e.keyCode - KeyEvent.KEYCODE_0}" else "#" }?.ok?.invoke()
             return true
         }
         if (screen == Screen.START && e.keyCode == KeyEvent.KEYCODE_STAR) {
@@ -290,7 +290,8 @@ class MainActivity : Activity() {
                 number = number, key = key, okText = hint, hold = hold, ok = ok,
             )
         }
-        return rows.sortedBy { it.key != guess?.let(Saved::key) } + Row("Ny rejse", number = "0", okText = "OK = ny rejse") { newTrip(clear = true) }
+        return rows.sortedBy { it.key != guess?.let(Saved::key) } + Row("Ny rejse", number = "0", okText = "OK = ny rejse") { newTrip(clear = true) } +
+            Row("Hjem og arbejde", number = "#", okText = "OK = ret adresserne") { newTrip(clear = true, first = true) }
     }
 
     // ---- New trip
@@ -299,12 +300,19 @@ class MainActivity : Activity() {
         setup = first
         leave()
         screen = Screen.SEARCH
-        if (clear) { to = null; from = saved.places.firstOrNull { saved.names[it.id] == "Hjem" } ?: saved.routes.firstOrNull()?.first }
+        if (clear) {
+            to = if (setup) placeCalled("Arbejde") else null
+            from = placeCalled("Hjem") ?: if (setup) null else saved.routes.firstOrNull()?.first
+        }
         fill()
-        val field = if (from == null) fromField else toField
+        askFor(if (from == null || setup && to != null) fromField else toField)
+    }
+    private fun placeCalled(name: String) = saved.places.firstOrNull { saved.names[it.id] == name }
+
+    private fun askFor(field: EditText) {
         active = field
         forgetFound(); searchFailed = false
-        show() // brings the fields back, and Android then picks one itself
+        show() // brings the field back, and Android then picks one itself
         field.requestFocus(); field.selectAll()
     }
 
@@ -356,7 +364,7 @@ class MainActivity : Activity() {
 
     private fun pick(p: Place) {
         if (active == fromField) from = p else to = p
-        if (setup) saved.rename(p, if (active == fromField) "Hjem" else "Arbejde") else saved.used(p)
+        if (setup) { saved.rename(p, if (active == fromField) "Hjem" else "Arbejde"); upcoming.forget() } else saved.used(p)
         fill()
         proceed()
     }
@@ -364,10 +372,14 @@ class MainActivity : Activity() {
     private fun proceed() {
         ui.removeCallbacks(ask)
         val a = from; val b = to
-        val next = if (a == null) fromField else if (b == null) toField else null
-        if (next != null) { asked++; busy = false; active = next; forgetFound(); next.requestFocus(); show(); return }
+        val next = if (a == null) fromField else if (b == null || setup && active == fromField) toField else null
+        if (next != null) { asked++; busy = false; return askFor(next) }
         if (a!!.id == b!!.id) { problem = "Vælg to forskellige steder"; show(); problem = ""; return }
-        if (setup) { setup = false; saved.used(b, a); saved.first(a to b); return go(a, b, start = true) } // both ways: 1 there, 2 back
+        if (setup) {
+            setup = false
+            if (saved.routes.none { Saved.key(it) == Saved.key(a to b) }) { saved.used(b, a); saved.first(a to b) } // both ways: 1 there, 2 back
+            return go(a, b, start = true)
+        }
         go(a, b)
     }
 
@@ -543,12 +555,13 @@ class MainActivity : Activity() {
         }
         for (id in listOf(R.id.header, R.id.rule)) visible(id, !home)
         visible(R.id.fields, searching)
+        visible(R.id.fromBox, !setup || active == fromField); visible(R.id.toBox, !setup || active == toField)
         visible(R.id.credit, searching && query().isEmpty())
         // Stops and departures cannot be opened, so they get no marker. The arrows only scroll there.
         val marks = if (reading()) R.drawable.no_focus else if (home) R.drawable.row_home else R.drawable.row_focus
         if (marks != this.marks) { this.marks = marks; list.setSelector(marks) }
         title.write(titleText(), stays = true)
-        status.write(if (busy) (if (searching) "Søger" else "Henter") else if (searching) problem else "", stays = true)
+        status.write(if (busy) (if (searching) "Søger" else "Henter") else if (searching) problem.ifEmpty { if (!setup) "" else if (active == fromField) "1 af 2" else "2 af 2" } else "", stays = true)
         whenline.write(if (searching || home) "" else whenText(rows.size > 1))
         whenline.setTextColor(getColor(if (t?.cancelled == true) R.color.late else R.color.accent))
         if (searching) for ((id, f, name) in listOf(Triple(R.id.fromLabel, fromField, if (setup) "Hjem" else getString(R.string.from)), Triple(R.id.toLabel, toField, if (setup) "Arbejde" else getString(R.string.to)))) {
@@ -573,7 +586,7 @@ class MainActivity : Activity() {
         val a = from?.let(saved::name).orEmpty(); val b = to?.let(saved::name).orEmpty()
         return when (screen) {
             Screen.START -> getString(R.string.app_name)
-            Screen.SEARCH -> if (setup) "Hvor bor og arbejder du?" else "Ny rejse"
+            Screen.SEARCH -> if (!setup) "Ny rejse" else if (active == fromField) "Hvor bor du?" else "Hvor arbejder du?"
             Screen.DEPARTURES -> "Afgange fra $a"
             else -> "$a → " + if (b.length <= 20) b.replace(' ', '\u00a0') else b // "Aarhus H" stays on one line
         }
@@ -644,10 +657,10 @@ class MainActivity : Activity() {
         val empty = query().isEmpty(); val top = adapter.rows.firstOrNull()
         val ok = when {
             !empty -> if (top?.ok == null) "" else if (top.quiet) top.okText else "OK = vælg"
-            chosen(active) == null -> if (canDepart() && active.text.isEmpty()) "OK = afgange" else ""
-            from != null && to != null -> "OK = se rejser"
+            chosen(active) == null -> if (setup) "Skriv adressen, og tryk OK" else if (canDepart() && active.text.isEmpty()) "OK = afgange" else ""
+            from != null && to != null && !(setup && active == fromField) -> "OK = se rejser"
             else -> "OK = videre"
         }
-        return listOf(ok, if (adapter.count > (if (empty) 0 else 1)) "Pil ned = se listen" else "", if (setup && empty) "Tilbage = spring over" else "")
+        return listOf(ok, if (adapter.count > (if (empty) 0 else 1)) "Pil ned = se listen" else "")
     }
 }
