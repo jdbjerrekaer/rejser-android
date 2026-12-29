@@ -585,7 +585,7 @@ class MainActivity : Activity() {
     private fun titleText(): String {
         val a = from?.let(saved::name).orEmpty(); val b = to?.let(saved::name).orEmpty()
         return when (screen) {
-            Screen.START -> "Klar. Her er din næste rejse."
+            Screen.START -> "Klar. Hjem og arbejde er gemt."
             Screen.SEARCH -> if (!setup) "Ny rejse" else if (active == fromField) "Hvor bor du?" else "Hvor arbejder du?"
             Screen.DEPARTURES -> "Afgange fra $a"
             else -> "$a → " + if (b.length <= 20) b.replace(' ', '\u00a0') else b // "Aarhus H" stays on one line

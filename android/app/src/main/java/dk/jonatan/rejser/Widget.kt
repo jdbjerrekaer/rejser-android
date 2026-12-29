@@ -85,11 +85,14 @@ class Widget : AppWidgetProvider() {
             v.setImageViewBitmap(R.id.head, line(context, name + note, 14f, R.color.muted))
             v.setTextViewText(R.id.big, big)
             v.setTextViewTextSize(R.id.big, android.util.TypedValue.COMPLEX_UNIT_SP, if (trip == null) 18f else 30f)
+            val place = row?.place.orEmpty().removeSuffix(", i morgen") // the top line says that
+            v.setTextViewText(R.id.place, place)
+            v.setViewVisibility(R.id.place, if (place.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
             for ((id, text) in listOf(R.id.name to row?.name.orEmpty(), R.id.chain to row?.chain.orEmpty())) {
                 v.setViewVisibility(id, if (text.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
                 if (text.isNotEmpty()) v.setImageViewBitmap(id, if (id == R.id.name) line(context, text, 16f, R.color.text, bold = true) else line(context, text, 14f, R.color.muted))
             }
-            v.setContentDescription(R.id.widget, listOf(name + note, big, Icons.words(row?.name.orEmpty()), Icons.words(row?.chain.orEmpty())).filter { it.isNotEmpty() }.joinToString(". "))
+            v.setContentDescription(R.id.widget, listOf(name + note, big, place, Icons.words(row?.name.orEmpty()), Icons.words(row?.chain.orEmpty())).filter { it.isNotEmpty() }.joinToString(". "))
             v.setOnClickPendingIntent(R.id.widget, PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             AppWidgetManager.getInstance(context).updateAppWidget(ids(context), v)
 
