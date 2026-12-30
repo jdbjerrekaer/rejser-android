@@ -710,7 +710,7 @@ class MainActivity : Activity() {
             row?.quiet == true && list.hasFocus() -> listOf(row.okText)
             listed && row != null -> listOfNotNull(
                 "← eller → = flere".takeIf { (cursor(before = true) + cursor(before = false)).isNotEmpty() },
-                "* modsat".takeIf { screen == Screen.TRIPS }, "# afgange".takeIf { screen == Screen.TRIPS && from?.isStop == true }, "0830 = tid",
+                "* modsat".takeIf { screen == Screen.TRIPS }, "0830 = tid",
             )
             list.hasFocus() -> listOf(row?.okText.orEmpty())
             screen != Screen.SEARCH -> emptyList()

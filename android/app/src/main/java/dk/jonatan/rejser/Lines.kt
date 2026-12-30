@@ -19,7 +19,7 @@ class Lines(private val asked: () -> Long?, private val open: (Trip) -> Unit) {
     fun after(first: Trip, all: List<Trip>, now: Long) =
         all.filter { it.leaves / 60_000 > first.leaves / 60_000 && it.start > now - 30_000 && !it.cancelled }.sortedBy { it.leaves }.distinctBy { Clock.hm(it.leaves) + it.rides.first().line }.take(3)
 
-    fun trips(all: List<Trip>): List<Row> { val large = next(all, asked() ?: System.currentTimeMillis()); return all.map { if (it === large) big(it) else small(it) } }
+    fun trips(all: List<Trip>): List<Row> { val large = next(all, asked() ?: System.currentTimeMillis()); return all.map { if (it === large) big(it, listed = true) else small(it) } }
 
     /** When the bus itself leaves, never when she must leave the door: those two side by side read as a wrong delay. */
     fun times(t: Trip): String {
@@ -40,36 +40,35 @@ class Lines(private val asked: () -> Long?, private val open: (Trip) -> Unit) {
     private fun track(c: Call, bus: Boolean) = if (c.track.isEmpty()) "" else (if (bus) "Plads " else "Spor ") + c.track
     private fun toward(name: String) = if (name.isEmpty() || name.startsWith("via ")) name else "mod\u00a0" + name.replace(" St.", "\u00a0St.")
 
+    private val detail = Regex(""" \([^)]*\)$""") // "Rådhuspladsen St. (H.C. Andersens Boulevard)"; the whole name is in the trip itself
+
     /** Whether she must still leave on foot, and when that is, or else when the bus leaves. */
     fun leave(t: Trip, now: Long) = if (t.walksFirst && t.start > now - 30_000) true to t.start else false to t.leaves
 
-    fun big(t: Trip): Row {
+    /** [listed]: among the other trips, where the red time already says that it is late. */
+    fun big(t: Trip, listed: Boolean = false): Row {
         val first = t.rides.first(); val now = System.currentTimeMillis()
         // "Gå om" until she must leave; with no walk, or when she is on her way, the time until the bus.
         val (go, target) = leave(t, now)
         if (go) offered += t.key
         val wait = target / 60_000 - now / 60_000 // between the clock times she sees
         return Row(
-            times(t), right = length(t), alert = delay(t), strong = true, key = t.key,
+            times(t), right = if (listed) "" else length(t), alert = if (listed) "" else delay(t), strong = true, key = t.key,
             big = ((if (go) "Gå " else "") + if (wait > 59) "kl. " + Clock.hm(target) else if (wait <= 0) "nu" else "om $wait min").replaceFirstChar { it.uppercase() },
             chain = chain(t),
-            place = capital(listOfNotNull((if (go) "Til " else "Kører fra ") + first.from.stop, track(first.from, first.bus).takeIf { it.isNotEmpty() }?.let { small(whole(it)) }, nextDay(t.leaves))),
+            place = capital(listOfNotNull((if (go) "Til " else "Kører fra ") + if (listed) first.from.stop.replace(detail, "") else first.from.stop, track(first.from, first.bus).takeIf { it.isNotEmpty() }?.let { small(whole(it)) }, nextDay(t.leaves))),
         ) { open(t) }
     }
 
     private fun small(t: Trip): Row {
-        val first = t.rides.firstOrNull() ?: return Row("Gå hele vejen", right = length(t), key = "walk")
-        if (t.cancelled) return Row(
-            Clock.hm(t.leaves) + " → " + Clock.hm(t.end), chain(t), cancelled = true, strong = true, key = t.key,
-            alert = if (t.rides.size > 1) t.rides.filter { it.cancelled }.joinToString(" og ") { it.line } + " kører ikke" else "",
+        val first = t.rides.firstOrNull() ?: return Row(Icons.WALK + "\u00a0Gå hele vejen", right = length(t), quiet = true, key = "walk")
+        // One line: when, what to catch, and when she is there. The rest is one press away.
+        val changes = t.rides.size - 1
+        val far = t.walksFirst && first.from.time - t.start >= 5 * 60_000
+        return Row(
+            (if (far) Icons.WALK + "\u00a0" else "") + Icons.line(first.line) + if (changes > 0) "\u00a0 " + whole("$changes skift") else "", nextDay(t.leaves)?.replaceFirstChar { it.uppercase() }.orEmpty(), "→ " + Clock.hm(t.end), call = first.from, showsClock = true, cancelled = t.cancelled, quiet = true, trip = true, key = t.key,
+            alert = if (t.cancelled && !first.cancelled) t.rides.filter { it.cancelled }.joinToString(" og ") { it.line } + " kører ikke" else if (!t.cancelled && first.from.late < 0) delay(t) else "", // leaving early is how she misses it
         ) { open(t) }
-        val wait = (if (t.walksFirst) t.start else t.leaves) / 60_000 - System.currentTimeMillis() / 60_000
-        val where = capital(listOfNotNull(
-            nextDay(t.leaves),
-            if (wait in 0..59) (if (t.walksFirst) "gå " else "") + (if (wait == 0L) "nu" else "om $wait min") else null,
-            track(first.from, first.bus).takeIf { it.isNotEmpty() }?.let(::small),
-        ))
-        return Row(times(t), chain(t) + if (where.isEmpty()) "" else "\n$where", length(t), delay(t), strong = true, key = t.key) { open(t) }
     }
 
     /** One trip, stop by stop. */

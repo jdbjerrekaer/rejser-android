@@ -75,7 +75,8 @@ class RowAdapter(private val on: Activity, private val list: ListView) : BaseAda
         return v
     }
 
-    private class Large(v: View) {
+    private class Large(val all: View) {
+        private val v = all
         var row: Row? = null
         val number: TextView = v.findViewById(R.id.number); val head: TextView = v.findViewById(R.id.head); val big: TextView = v.findViewById(R.id.big)
         val name: TextView = v.findViewById(R.id.name); val right: TextView = v.findViewById(R.id.right); val chain: TextView = v.findViewById(R.id.chain)
@@ -86,7 +87,15 @@ class RowAdapter(private val on: Activity, private val list: ListView) : BaseAda
     private fun large(v: Large, r: Row) {
         if (r.number.isEmpty()) v.number.write("")
         v.head.write(r.head); v.big.write(r.big); v.name.write(r.name); v.right.write(r.right); v.chain.write(r.chain)
-        v.place.write(r.place); v.sub.write(r.sub); v.alert.write(r.alert)
+        v.place.write(r.place)
+        // In the list of trips the large line says what to do, and the place under it is quieter.
+        val listed = r.head.isEmpty()
+        v.place.setTextColor(if (listed) muted else text); v.place.textSize = if (listed) 16f else 18f
+        v.place.setPadding(0, v.place.paddingTop, 0, ((if (listed) 16 else 6) * dp).toInt())
+        v.chain.setPadding(0, ((if (listed) 8 else 2) * dp).toInt(), 0, 0)
+        val space = ((if (listed) 20 else 12) * dp).toInt()
+        v.all.setPadding(v.all.paddingLeft, space, v.all.paddingRight, space)
+        v.sub.write(r.sub); v.alert.write(r.alert)
         v.later.visibility = if (r.later.isEmpty()) View.GONE else View.VISIBLE
         while (v.later.childCount > r.later.size) v.later.removeViewAt(r.later.size)
         while (v.later.childCount < r.later.size) on.layoutInflater.inflate(R.layout.later, v.later)
@@ -120,6 +129,8 @@ class RowAdapter(private val on: Activity, private val list: ListView) : BaseAda
             v.icon.setImageResource(r.icon); v.icon.contentDescription = r.iconSays
             v.icon.imageTintList = ColorStateList.valueOf(if (r.icon == R.drawable.ic_here_off) late else accent)
         }
+        val space = ((if (r.trip) 17 else 6) * dp).toInt()
+        v.all.setPadding(v.all.paddingLeft, space, v.all.paddingRight, space)
         v.rail.visibility = if (r.rail == null) View.GONE else View.VISIBLE
         r.rail?.let { v.rail.set(it.first, it.second, it.third) }
 
@@ -134,14 +145,14 @@ class RowAdapter(private val on: Activity, private val list: ListView) : BaseAda
         v.name.strike(r.cancelled && r.strong) // the times, not the name of a stop
         v.name.bold(r.strong)
         v.name.textSize = if (r.quiet) 14f else 18f
-        v.name.setPadding(0, if (r.quiet && r.call != null) (4 * dp).toInt() else 0, 0, 0) // on the same line as the larger time
+        v.name.setPadding(0, if (r.quiet && r.call != null) ((if (r.trip) 2 else 4) * dp).toInt() else 0, 0, 0) // on the same line as the larger time
 
         // A cancelled one is grey and struck out, with the word where the eye lands.
         v.right.write(if (r.cancelled) "Aflyst" else r.right)
-        v.right.setTextColor(if (r.cancelled) late else text)
+        v.right.setTextColor(if (r.cancelled) late else if (r.quiet) muted else text)
         v.right.textSize = if (r.cancelled) 18f else 14f
         v.right.bold(r.cancelled)
-        v.right.setPadding(v.right.paddingLeft, if (r.cancelled) 0 else (4 * dp).toInt(), 0, 0)
+        v.right.setPadding(v.right.paddingLeft, if (r.cancelled) 0 else ((if (r.trip) 2 else 4) * dp).toInt(), 0, 0)
 
         v.sub.write(r.sub, r.cancelled)
         v.sub.setTextColor(if (r.number.isEmpty()) muted else text)
