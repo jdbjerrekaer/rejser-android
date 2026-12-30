@@ -1,12 +1,16 @@
 package dk.jonatan.rejser
 
+import android.Manifest
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.KeyEvent
@@ -28,7 +32,13 @@ import kotlin.concurrent.thread
 class MainActivity : Activity() {
     private enum class Screen { START, SEARCH, TRIPS, TRIP, DEPARTURES }
 
+    companion object { const val NEW_TRIP = "dk.jonatan.rejser.NEW_TRIP" }
+
     private lateinit var saved: Saved
+    private lateinit var here: Here
+    private var hereProblem = ""
+    private var hereKey = "" // what OK does about it
+    private var hereBlocked = false // Android no longer lets us ask her
     private lateinit var fromField: EditText
     private lateinit var toField: EditText
     private lateinit var active: EditText
@@ -76,7 +86,7 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         setContentView(R.layout.main)
-        saved = Saved(this)
+        saved = Saved(this); here = Here(this)
         upcoming = Upcoming(saved, net) { ui.post(it) }
         Transitous.cache = cacheDir; net.execute { Transitous.tidy() }
         fromField = findViewById(R.id.from); toField = findViewById(R.id.to); list = findViewById(R.id.list); keys = findViewById(R.id.keys)
@@ -126,6 +136,15 @@ class MainActivity : Activity() {
         // "Tidligere" and "Senere" are lines in the list for touch only; the keys have the arrows.
         list.viewTreeObserver.addOnTouchModeChangeListener { ui.postDelayed({ show() }, 600) } // later, or the redraw swallows the tap itself
         start()
+        if (state == null) opened(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); opened(intent) }
+    /** From the search widget. Until home and work are set, the app asks for those first. */
+    private fun opened(intent: Intent) {
+        if (intent.action != NEW_TRIP || setup) return
+        leftAt = 0 // or a long time away would bring her back to the start screen
+        newTrip(clear = true, whereTo = true) // the widget asks "Hvor vil du hen?"
     }
 
     override fun onStart() {
@@ -133,10 +152,11 @@ class MainActivity : Activity() {
         if (leftAt > 0 && System.currentTimeMillis() - leftAt > 30 * 60_000) start()
         else if (screen == Screen.START) start()
         else if (paged && (screen == Screen.TRIPS || screen == Screen.DEPARTURES) && System.currentTimeMillis() - fetched > 3 * 60_000) load()
+        if (screen == Screen.SEARCH && hereProblem.isNotEmpty() && here.allowed && here.on) { hereProblem = ""; show() } // back from the settings
         ui.post(tick)
     }
 
-    override fun onStop() { super.onStop(); leftAt = System.currentTimeMillis(); ready = false; ui.removeCallbacks(tick); ui.removeCallbacks(seen); Widget.refresh(this) }
+    override fun onStop() { super.onStop(); leftAt = System.currentTimeMillis(); ready = false; here.stop(); ui.removeCallbacks(tick); ui.removeCallbacks(seen); Widget.refresh(this) }
     override fun onDestroy() { super.onDestroy(); asked++; net.shutdownNow() }
 
     /** Keeps "om 5 min" right, and the delays fresh while she looks at them. */
@@ -269,7 +289,7 @@ class MainActivity : Activity() {
     private fun peek() { if (online()) upcoming.refresh(guess) { if (screen == Screen.START) show() } }
 
     private fun why(e: Throwable?) = if (e is IOException && e !is ServiceError) "Ingen forbindelse" else "Rejsetjenesten svarer ikke"
-    private fun leave() { ui.removeCallbacks(ask); ui.removeCallbacks(seen); asked++; busy = false; digits = ""; time = null; problem = "" }
+    private fun leave() { here.stop(); hereProblem = ""; ui.removeCallbacks(ask); ui.removeCallbacks(seen); asked++; busy = false; digits = ""; time = null; problem = "" }
 
     private fun startRows(): List<Row> {
         val now = System.currentTimeMillis()
@@ -298,16 +318,16 @@ class MainActivity : Activity() {
 
     // ---- New trip
 
-    private fun newTrip(clear: Boolean, first: Boolean = false) {
+    private fun newTrip(clear: Boolean, first: Boolean = false, whereTo: Boolean = false) {
         setup = first
         leave()
         screen = Screen.SEARCH
         if (clear) {
             to = if (setup) placeCalled("Arbejde") else null
-            from = placeCalled("Hjem") ?: if (setup) null else saved.routes.firstOrNull()?.first
+            from = if (setup) placeCalled("Hjem") else null
         }
         fill()
-        askFor(if (from == null || setup && to != null) fromField else toField)
+        askFor(if (!whereTo && (from == null || setup && to != null)) fromField else toField)
     }
     private fun placeCalled(name: String) = saved.places.firstOrNull { saved.names[it.id] == name }
 
@@ -331,7 +351,7 @@ class MainActivity : Activity() {
     private fun query() = if (chosen(active) != null) "" else active.text.trim().toString()
 
     private fun search() {
-        ui.removeCallbacks(ask)
+        ui.removeCallbacks(ask); here.stop(); hereProblem = ""
         searchFailed = false; eager = false
         if (query().length >= 2) ui.postDelayed(ask, 350)
         show()
@@ -371,6 +391,32 @@ class MainActivity : Activity() {
         proceed()
     }
 
+    /** Sets "Fra" to where she is. */
+    private fun fromHere() {
+        when {
+            here.running -> return
+            !here.allowed && hereBlocked -> return startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+            !here.allowed -> return requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1)
+            !here.on -> { hereProblem = "Placering er slået fra på telefonen"; hereKey = "OK = slå placering til"; show(); return startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+        }
+        hereProblem = ""
+        here.find { l ->
+            if (l == null) { hereProblem = "Kunne ikke finde dig"; hereKey = "OK = prøv igen"; return@find show() }
+            from = Place.here(l.latitude, l.longitude)
+            fill()
+            proceed()
+        }
+        if (here.running) show()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, asked: Array<out String>, answers: IntArray) {
+        if (screen != Screen.SEARCH || answers.isEmpty()) return
+        if (here.allowed) return fromHere()
+        hereBlocked = !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
+        hereProblem = "Appen må ikke se din placering"; hereKey = if (hereBlocked) "OK = åbn indstillinger" else "OK = giv adgang"
+        show()
+    }
+
     private fun proceed() {
         ui.removeCallbacks(ask)
         val a = from; val b = to
@@ -399,8 +445,13 @@ class MainActivity : Activity() {
 
     private fun placeRow(p: Place, picks: Boolean = true): Row {
         val name = saved.name(p)
-        val sub = if (name != p.name) listOf(p.name, p.area).filter { it.isNotEmpty() }.joinToString(", ") else if (p.isStop && p.area.isNotEmpty()) "Stop i " + p.area else p.area
-        return Row(name, sub, key = p.id, okText = "OK = vælg \u2003 Hold OK = gem som Hjem mm.", hold = { placeMenu(p) }, ok = if (picks) ({ pick(p) }) else null)
+        val (icon, says) = when {
+            name == "Hjem" -> R.drawable.ic_home to ""
+            name == "Arbejde" -> R.drawable.ic_work to ""
+            p.isStop -> R.drawable.ic_stop to "Stop"
+            else -> R.drawable.ic_pin to "Adresse"
+        }
+        return Row(name, if (name != p.name) p.name else p.town, icon = icon, iconSays = says, key = p.id, okText = "OK = vælg \u2003 Hold OK = gem som Hjem mm.", hold = { placeMenu(p) }, ok = if (picks) ({ pick(p) }) else null)
     }
 
     private fun searchRows(): List<Row> {
@@ -417,7 +468,9 @@ class MainActivity : Activity() {
             return if (busy || foundFor != q) emptyList() else listOf(Row("Ingen steder fundet", "Prøv et andet navn", quiet = true))
         }
         val departures = if (canDepart()) listOf(Row("Afgange fra " + saved.name(from!!), okText = "OK = se afgange") { openDepartures() }) else emptyList()
-        return departures + mine.map { placeRow(it) }
+        val here = if (setup || active != fromField || to?.isHere == true) emptyList()
+            else listOf(Row(Place.HERE, icon = if (hereProblem.isEmpty()) R.drawable.ic_here else R.drawable.ic_here_off, iconSays = hereProblem, key = "here", okText = if (hereProblem.isEmpty()) "OK = find mig" else hereKey) { fromHere() })
+        return departures + here + mine.map { placeRow(it) }
     }
 
     private fun placeMenu(p: Place) {
@@ -561,10 +614,11 @@ class MainActivity : Activity() {
         val marks = if (reading()) R.drawable.no_focus else if (home) R.drawable.row_home else R.drawable.row_focus
         if (marks != this.marks) { this.marks = marks; list.setSelector(marks) }
         title.write(titleText(), stays = true)
-        status.write(if (busy) (if (searching) "Søger" else "Henter") else if (searching) problem.ifEmpty { if (!setup) "" else if (active == fromField) "1 af 2" else "2 af 2" } else "", stays = true)
+        status.write(if (here.running) "Finder dig" else if (busy) (if (searching) "Søger" else "Henter") else if (searching) problem.ifEmpty { if (!setup) "" else if (active == fromField) "1 af 2" else "2 af 2" } else "", stays = true)
         whenline.write(if (searching) setupText() else if (home) "" else whenText(rows.size > 1))
         whenline.setTextColor(getColor(if (searching) R.color.muted else if (t?.cancelled == true) R.color.late else R.color.accent))
         if (searching) for ((id, f, name) in listOf(Triple(R.id.fromLabel, fromField, if (setup) "Hjem" else getString(R.string.from)), Triple(R.id.toLabel, toField, if (setup) "Arbejde" else getString(R.string.to)))) {
+            f.isActivated = f == active
             findViewById<TextView>(id).write(name)
             f.setPadding(((if (setup) 78 else 46) * resources.displayMetrics.density).toInt(), 0, f.paddingRight, 0)
         }
@@ -668,7 +722,7 @@ class MainActivity : Activity() {
             from != null && to != null && !(setup && active == fromField) -> if (setup) "OK = færdig" else "OK = se rejser"
             else -> "OK = videre"
         }
-        return listOf(ok, if (adapter.count > (if (empty) 0 else 1)) "Pil ned = se listen" else "")
+        return listOf(ok, if (adapter.count > (if (empty) 0 else 1)) "↓ = se listen" else "")
     }
 }
 

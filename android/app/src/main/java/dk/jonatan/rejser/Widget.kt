@@ -64,7 +64,10 @@ class Widget : AppWidgetProvider() {
         private fun look(context: Context) = PendingIntent.getBroadcast(context, 0, intent(context), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
         /** The app may have newer times, or another home or work. */
-        fun refresh(context: Context) { if (ids(context).isNotEmpty()) context.sendBroadcast(intent(context)) }
+        fun refresh(context: Context) {
+            if (ids(context).isNotEmpty()) context.sendBroadcast(intent(context))
+            SearchWidget.draw(context) // Android forgets what pressing it does when the app's data is cleared
+        }
 
         /** On the main thread, like everything that draws with [Icons]. */
         private fun show(context: Context, saved: Saved, r: Pair<Place, Place>?, answer: Upcoming.Answer?, failed: Boolean) {
@@ -85,7 +88,7 @@ class Widget : AppWidgetProvider() {
             v.setImageViewBitmap(R.id.head, line(context, name + note, 14f, R.color.muted))
             v.setTextViewText(R.id.big, big)
             v.setTextViewTextSize(R.id.big, android.util.TypedValue.COMPLEX_UNIT_SP, if (trip == null) 18f else 30f)
-            val place = row?.place.orEmpty().removeSuffix(", i morgen") // the top line says that
+            val place = row?.place.orEmpty().removeSuffix(", i morgen").replace("Kører fra ", "Fra ") // the lines above say the rest
             v.setTextViewText(R.id.place, place)
             v.setViewVisibility(R.id.place, if (place.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
             for ((id, text) in listOf(R.id.name to row?.name.orEmpty(), R.id.chain to row?.chain.orEmpty())) {
@@ -111,6 +114,20 @@ class Widget : AppWidgetProvider() {
             val width = Math.ceil(Layout.getDesiredWidth(words, paint).toDouble()).toInt() + 1
             val layout = StaticLayout.Builder.obtain(words, 0, words.length, paint, width).setIncludePad(false).build()
             return Bitmap.createBitmap(width, layout.height, Bitmap.Config.ARGB_8888).also { layout.draw(Canvas(it)) }
+        }
+    }
+}
+
+/** Looks like a field, because a widget cannot hold a real one: it opens the app with the field ready. */
+class SearchWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = draw(context)
+
+    companion object {
+        fun draw(context: Context) {
+            val v = RemoteViews(context.packageName, R.layout.widget_search)
+            val open = Intent(context, MainActivity::class.java).setAction(MainActivity.NEW_TRIP)
+            v.setOnClickPendingIntent(R.id.widget, PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            AppWidgetManager.getInstance(context).updateAppWidget(ComponentName(context, SearchWidget::class.java), v)
         }
     }
 }

@@ -1,6 +1,8 @@
 <resources>
     <string name="app_name">Rejser</string>
     <string name="widget">Næste rejse</string>
+    <string name="widget_search">Ny rejse</string>
+    <string name="where_to">Hvor vil du hen?</string>
     <string name="from">Fra</string>
     <string name="to">Til</string>
     <string name="from_hint">Stop eller adresse</string>

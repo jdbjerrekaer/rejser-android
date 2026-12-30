@@ -1,12 +1,14 @@
 package dk.jonatan.rejser
 
 import android.app.Activity
+import android.content.res.ColorStateList
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
@@ -99,7 +101,7 @@ class RowAdapter(private val on: Activity, private val list: ListView) : BaseAda
 
     private class Line(v: View) {
         var row: Row? = null
-        val all = v as LinearLayout; val clock: View = v.findViewById(R.id.clock); val rail: Rail = v.findViewById(R.id.rail)
+        val all = v as LinearLayout; val icon: ImageView = v.findViewById(R.id.icon); val clock: View = v.findViewById(R.id.clock); val rail: Rail = v.findViewById(R.id.rail)
         val time: TextView = v.findViewById(R.id.time); val planned: TextView = v.findViewById(R.id.planned); val name: TextView = v.findViewById(R.id.name)
         val right: TextView = v.findViewById(R.id.right); val sub: TextView = v.findViewById(R.id.sub); val alert: TextView = v.findViewById(R.id.alert)
         init { planned.strike(true) }
@@ -112,6 +114,11 @@ class RowAdapter(private val on: Activity, private val list: ListView) : BaseAda
         v.clock.layoutParams = (v.clock.layoutParams as LinearLayout.LayoutParams).apply {
             gravity = if (r.number.isNotEmpty() && r.sub.isEmpty()) Gravity.CENTER_VERTICAL else Gravity.TOP
             width = ((if (r.number.isEmpty()) 56 else 36) * dp).toInt()
+        }
+        v.icon.visibility = if (r.icon == 0) View.GONE else View.VISIBLE
+        if (r.icon != 0) {
+            v.icon.setImageResource(r.icon); v.icon.contentDescription = r.iconSays
+            v.icon.imageTintList = ColorStateList.valueOf(if (r.icon == R.drawable.ic_here_off) late else accent)
         }
         v.rail.visibility = if (r.rail == null) View.GONE else View.VISIBLE
         r.rail?.let { v.rail.set(it.first, it.second, it.third) }

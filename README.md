@@ -13,14 +13,17 @@ The official Rejseplanen app needs Android 8. Rejser does the part you need ever
 - **Learns on the phone.** It counts which trips you use, when, and on weekdays or weekends. That stays on the phone.
 - **Asks for home, then for work.** One question at a time, and it asks again until it has both. Then the start screen opens with the trip there as number 1 and the way back as number 2.
 - **Shows what goes wrong.** Delays, cancellations, platforms and the time you have to change.
-- **Has a widget.** The next departure on the phone's home screen. Press it to open the app.
+- **Starts from where you are.** "Min placering" is the first choice under "Fra". The app looks once, only when you pick it, sends the position to Transitous to find trips, and does not add it to your places.
+- **Has two widgets.** One shows the next departure. The other is a search bar that opens the app ready to type.
 - **Works with a bad connection.** Without internet it shows the last trips it saw, and says when that was.
 
-It does not do tickets, prices, maps, GPS or "arrive by".
+It does not do tickets, prices, maps or "arrive by".
 
 ![The first question, the second question, and the start screen right after](docs/search.png)
 
-![The widget: Hjem to Arbejde, when to go, and which lines](docs/widget.png)
+![A new trip: places with icons, typing a stop, and the trips from where you are](docs/new.png)
+
+![The two widgets: the next departure, and the search bar](docs/widget.png)
 
 You can type `norreport` for Nørreport. The letters æ, ø and å take many presses on a number pad.
 
@@ -45,7 +48,7 @@ The grey line at the bottom of each screen says what the keys do right now.
 
 ## Status
 
-Version 0.1. It runs in an Android 6 emulator with the Folder2's screen size. On the real phone it installs and opens; the rest, the widget included, has not been tried there yet.
+Version 0.1. It runs in an Android 6 emulator with the Folder2's screen size. On the real phone it installs and opens; the rest, the widgets and the location included, has not been tried there yet.
 The app is in Danish only, and there is no finished download: you build it yourself.
 
 ## Build it
@@ -61,14 +64,15 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 `dev.sh` is for building on a Linux machine over ssh and installing from a Mac. Put the machine's ssh name in a file called `.build-host`.
 That machine needs `~/tools/jdk17`, `~/tools/gradle-8.5` and `~/Android/Sdk`. `./dev.sh` builds and installs, `./dev.sh test` runs the tests.
 
-It is plain Kotlin and Android views with no libraries, which keeps the app at about 140 KB.
+It is plain Kotlin and Android views with no libraries, which keeps the app at about 170 KB.
 
 | File | What it holds |
 | --- | --- |
 | `MainActivity.kt` | The screens and the keys |
 | `Lines.kt` | What each line in a list says |
 | `Row.kt`, `RowAdapter.kt` | One line, and how it is drawn |
-| `Widget.kt` | The next departure on the phone's home screen |
+| `Widget.kt` | The two widgets |
+| `Here.kt` | Finding where the phone is |
 | `Upcoming.kt` | The next departures on the start screen |
 | `Dialogs.kt` | The menus on hold OK |
 | `Model.kt`, `Clock.kt` | Trips and stops, dates and times |

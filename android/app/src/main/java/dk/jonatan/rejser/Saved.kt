@@ -22,11 +22,13 @@ class Saved(private val context: Context) {
 
     fun used(p: Place) { newest(p); write() }
     private fun newest(p: Place) {
+        if (p.isHere) return
         val all = listOf(p) + places.filter { it.id != p.id }
         places = all.filter { it.id in names } + all.filter { it.id !in names }.take(8)
     }
     fun used(from: Place, to: Place) {
         newest(from); newest(to)
+        if (from.isHere || to.isHere) return write()
         routes = numbered(routes, from to to, ::key) { r -> uses.count { it.trip == key(r) } }
         uses = Habit.add(uses, Habit.Use(key(from to to), System.currentTimeMillis()))
         write()

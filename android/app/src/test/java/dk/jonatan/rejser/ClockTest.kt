@@ -3,6 +3,7 @@ package dk.jonatan.rejser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.util.Locale
 
 class ClockTest {
     private val now = 1798476000000 // 28 Dec 2026, 17:40 in Denmark
@@ -31,7 +32,7 @@ class ClockTest {
     }
     @Test fun names() {
         assertEquals("Nørreport", Transitous.stopName("Nørreport (Aarhus Kom)")); assertEquals("Banegårdspladsen", Transitous.stopName("Via - Banegårdspladsen"))
-        assertEquals("Kongens Nytorv St. (Metro)", Transitous.stopName("Kongens Nytorv St.(Metro)")); assertEquals("Odense St.", Transitous.stopName("Odense st")); assertEquals("Aarhus H (Letbane)", Transitous.stopName("Aarhus H (Letbane)"))
+        assertEquals("Kongens Nytorv St. (Metro)", Transitous.stopName("Kongens Nytorv St.(Metro)")); assertEquals("Valby St., Lyshøjgårdsvej", Transitous.stopName("Valby St., Lyshøjgårdsvej (Lyshøjgårdsvej)")); assertEquals("Odense St.", Transitous.stopName("Odense st")); assertEquals("Aarhus H (Letbane)", Transitous.stopName("Aarhus H (Letbane)"))
     }
 
     @Test fun tripsKeepTheirNumber() {
@@ -64,6 +65,19 @@ class ClockTest {
         assertEquals(listOf(noon + 20 * h, noon - 24 * h), Habit.retime(uses, "work", noon + 60_000, noon + 20 * h).map { it.time })
         assertEquals("norrebrogade", Habit.plain("Nørrebrogade"))
     }
+
+    @Test fun `where she is becomes a place the service understands, also on a Danish phone`() {
+        val before = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale("da", "DK"))
+            val here = Place.here(55.6661181, 12.5082249)
+            assertEquals("55.66612,12.50822", here.id)
+            assertEquals(false, here.isStop)
+        } finally { Locale.setDefault(before) }
+    }
+
+    @Test fun `towns as people say them`() =
+        assertEquals(listOf("København", "Frederiksberg", "Bornholm", ""), listOf("Københavns Kommune", "Frederiksberg Kommune", "Bornholms Regionskommune", "").map { Place("a", "b", it).town })
 
     @Test fun namesOnAKeypad() = assertEquals(Habit.plain("Nørreport"), Habit.plain("norreport"))
 

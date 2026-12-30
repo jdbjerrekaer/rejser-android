@@ -92,7 +92,8 @@ object Transitous {
     }
 
     /** "Nørreport (Aarhus Kom)" and "Via - Banegårdspladsen" as people say them. */
-    fun stopName(s: String) = s.replace(municipality, "").removePrefix("Via - ").replace(station, " St.").replace(tight, "$1 (").trim()
+    fun stopName(s: String) = s.replace(municipality, "").removePrefix("Via - ").replace(station, " St.").replace(tight, "$1 (").replace(twice, "$1").trim()
+    private val twice = Regex("""\b(.+) \(\1\)$""") // "Valby St., Lyshøjgårdsvej (Lyshøjgårdsvej)"
     private val municipality = Regex(""" \([^)]* Kom\)""")
     private val station = Regex(" st$")
     private val tight = Regex("""(\S)\(""")

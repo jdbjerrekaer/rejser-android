@@ -1,10 +1,20 @@
 package dk.jonatan.rejser
 
+import java.util.Locale
+
 private val coordinates = Regex("""-?[\d.]+,-?[\d.]+""")
 
 /** [id] is a stop id, or "lat,lon" for an address or a place without a stop. */
 data class Place(val id: String, val name: String, val area: String) {
     val isStop = !id.matches(coordinates)
+    /** "Københavns Kommune" as people say it. */
+    val town get() = area.removeSuffix(" Kommune").removeSuffix(" Regionskommune").let { if (it == "Københavns" || it == "Bornholms") it.dropLast(1) else it }
+    /** Where she was a moment ago. Another place next time, so it is never saved. */
+    val isHere get() = name == HERE
+    companion object {
+        const val HERE = "Min placering"
+        fun here(lat: Double, lon: Double) = Place(String.format(Locale.US, "%.5f,%.5f", lat, lon), HERE, "")
+    }
 }
 data class Call(val stop: String, val time: Long, val planned: Long, val track: String) {
     /** Minutes late, counted between the two clock times she sees, so they always add up. */
