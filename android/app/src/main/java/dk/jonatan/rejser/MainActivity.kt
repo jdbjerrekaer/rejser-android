@@ -309,7 +309,7 @@ class MainActivity : Activity() {
                 place = next?.place ?: if (!online()) "Ingen forbindelse" else if (upcoming.failed(r)) "Rejsetjenesten svarer ikke" else if (recent) "Ingen rejser fundet" else "Henter næste afgang",
                 key = key, okText = hint, hold = hold, ok = ok,
             ) else Row(
-                name, if (next != null && recent) next.big + ", " + Icons.line(trip.rides.first().line) else "", alert = if (recent) next?.alert.orEmpty() else "",
+                name, if (next != null && recent) (if (next.big.startsWith("Gå")) next.big else "Kører " + next.big.lowercase()) + ", " + Icons.line(trip.rides.first().line) else "", alert = if (recent) next?.alert.orEmpty() else "",
                 number = number, key = key, okText = hint, hold = hold, ok = ok,
             )
         }
@@ -611,17 +611,17 @@ class MainActivity : Activity() {
             Screen.TRIP -> lines.stops(trip!!)
             Screen.DEPARTURES -> paged(departures.items.map(lines::departure), departures.earlier, departures.later, "Ingen afgange fundet")
         }
-        for (id in listOf(R.id.header, R.id.rule)) visible(id, !home || ready)
+        visible(R.id.header, !home || ready)
         visible(R.id.fields, searching)
         visible(R.id.fromBox, !setup || active == fromField); visible(R.id.toBox, !setup || active == toField)
         visible(R.id.credit, searching && query().isEmpty())
-        // Stops and departures cannot be opened, so they get no marker. The arrows only scroll there.
-        val marks = if (reading()) R.drawable.no_focus else if (home) R.drawable.row_home else R.drawable.row_focus
+        // Stops and departures cannot be opened, so they get no marker. The arrows only scroll there. A trip marks its own card.
+        val marks = if (reading() || rows.any { it.trip }) R.drawable.no_focus else if (home) R.drawable.row_home else R.drawable.row_focus
         if (marks != this.marks) { this.marks = marks; list.setSelector(marks) }
         title.write(titleText(), stays = true)
         status.write(if (here.running) "Finder dig" else if (busy) (if (searching) "Søger" else "Henter") else if (searching) problem.ifEmpty { if (!setup) "" else if (active == fromField) "1 af 2" else "2 af 2" } else "", stays = true)
         whenline.write(if (searching) setupText() else if (home) "" else whenText(rows.size > 1))
-        whenline.setTextColor(getColor(if (searching) R.color.muted else if (t?.cancelled == true) R.color.late else R.color.accent))
+        whenline.setTextColor(getColor(if (t?.cancelled == true) R.color.on_accent_late else R.color.on_accent))
         if (searching) for ((id, f, name) in listOf(Triple(R.id.fromLabel, fromField, if (setup) "Hjem" else getString(R.string.from)), Triple(R.id.toLabel, toField, if (setup) "Arbejde" else getString(R.string.to)))) {
             f.isActivated = f == active
             findViewById<TextView>(id).write(name)

@@ -31,20 +31,33 @@ object Icons {
     private const val END = '\uE00F'
 
     private class Look(val icon: Int, val word: String, val color: Int, val ink: Int = Color.WHITE)
-    private val dark = Color.rgb(0x14, 0x18, 0x1D)
+    private val dark = Color.rgb(0x25, 0x25, 0x2C)
+
+    // The Rejseplan app colours each line by itself. Green and turquoise are a little darker here, for white text on her screen.
+    private const val YELLOW = 0xFFFEAC00.toInt(); private const val RED = 0xFFB5231A.toInt(); private const val BLUE = 0xFF0064A9.toInt()
+    private const val TURQUOISE = 0xFF0B7F9E.toInt(); private const val GREEN = 0xFF3A8722.toInt(); private const val ORANGE = 0xFFF08A00.toInt(); private const val PURPLE = 0xFF7B4F9E.toInt()
+    private val metro = mapOf("M1" to GREEN, "M2" to YELLOW, "M3" to RED, "M4" to TURQUOISE)
+    private val stog = mapOf('A' to TURQUOISE, 'B' to GREEN, 'C' to ORANGE, 'E' to PURPLE, 'F' to YELLOW, 'H' to RED)
     private val all = mapOf(
-        BUS to Look(R.drawable.ic_bus, "Bus", Color.rgb(0xFF, 0xC8, 0x3D), dark), // Danish buses are yellow
-        TRAIN to Look(R.drawable.ic_train, "Tog", Color.rgb(0x2B, 0x3A, 0x55)),
-        TRAM to Look(R.drawable.ic_tram, "Letbane", Color.rgb(0x00, 0x75, 0x68)),
-        METRO to Look(R.drawable.ic_metro, "Metro", Color.rgb(0x00, 0x75, 0x68)),
+        BUS to Look(R.drawable.ic_bus, "Bus", YELLOW),
+        TRAIN to Look(R.drawable.ic_train, "Tog", GREEN),
+        TRAM to Look(R.drawable.ic_tram, "Letbane", GREEN),
+        METRO to Look(R.drawable.ic_metro, "Metro", GREEN),
         WALK to Look(R.drawable.ic_walk, "Gå", 0),
-        FERRY to Look(R.drawable.ic_ferry, "Færge", Color.rgb(0x1F, 0x6F, 0xA8)),
+        FERRY to Look(R.drawable.ic_ferry, "Færge", BLUE),
         KEY to Look(0, "", Color.WHITE, dark),
-        KEY_ON to Look(0, "", Color.rgb(0x1D, 0x4F, 0x91)),
+        KEY_ON to Look(0, "", Color.rgb(0x00, 0x29, 0x42)),
     )
 
     private fun kind(line: String) = when (line.substringBefore(' ')) { "Bus", "Flextur" -> BUS; "Metro" -> METRO; "Letbane" -> TRAM; "Færge" -> FERRY; else -> TRAIN }
-    fun color(line: String) = all.getValue(kind(line)).color
+    fun color(line: String) = color(kind(line), line.substringAfter(' '))
+    private fun color(kind: Char, name: String) = when {
+        kind == METRO -> metro[name] ?: GREEN
+        kind == BUS -> when (name.lastOrNull()) { 'A' -> RED; 'C' -> TURQUOISE; 'S' -> BLUE; else -> YELLOW }
+        kind == TRAIN && name.length <= 2 -> stog[name.firstOrNull()] ?: GREEN
+        kind == TRAIN && name.startsWith("IC") -> RED
+        else -> all.getValue(kind).color
+    }
 
     /** "Bus 1A" as a bus and "1A". Names that say something themselves (IC 453, S-tog A) stay whole. */
     fun line(line: String): String {
@@ -76,17 +89,17 @@ object Icons {
         return SpannableString(text).apply {
             var badged = 0
             text.forEachIndexed { i, c ->
-                if (c in ARROWS && i >= badged) setSpan(Arrow(), i, i + 1, 0)
+                if (c in ARROWS && i >= badged) setSpan(if (c == '›') Chevron() else Arrow(), i, i + 1, 0)
                 if (c == LATE || c == OLD) setSpan(Moved(context, c == OLD), i, text.indexOf(END, i) + 1, 0)
                 val look = all[c] ?: return@forEachIndexed
                 val end = if (c == WALK) i + 1 else text.indexOf(END, i) + 1
                 badged = end
-                if (end > i) setSpan(Badge(context, look, c == KEY, off), i, end, 0)
+                if (end > i) setSpan(if (look.icon == 0 || c == WALK) Badge(context, look, c == KEY, off) else Service(context, look.icon, if (off) OFF else text.substring(i + 1, end - 1).let { color(c, if (it.startsWith("S-tog")) it.takeLast(2).trim('\u00a0') else it) }), i, end, 0)
             }
         }
     }
 
-    private const val ARROWS = "←→"
+    private const val ARROWS = "←→›"
 
     // Shared by everything drawn here, always on the main thread: new ones for every badge on every frame cost too much on her phone.
     private val own = Paint()
@@ -106,6 +119,14 @@ object Icons {
         c.drawLine(tail, mid, tip, mid, line)
         c.drawPath(head.apply { rewind(); moveTo(tip + back, mid - wing); lineTo(tip, mid); lineTo(tip + back, mid + wing) }, line)
     }
+    /** From when to when, as the Rejseplan app writes it. */
+    private class Chevron : ReplacementSpan() {
+        override fun getSize(p: Paint, t: CharSequence, s: Int, e: Int, fm: Paint.FontMetricsInt?) = (p.textSize * 0.36f).toInt()
+        override fun draw(c: Canvas, t: CharSequence, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) {
+            val size = p.textSize; val mid = y - size * 0.356f
+            c.drawPath(head.apply { rewind(); moveTo(x + size * 0.06f, mid - size * 0.3f); lineTo(x + size * 0.32f, mid); lineTo(x + size * 0.06f, mid + size * 0.3f) }, stroke.apply { color = p.color; strokeWidth = size * 0.1f })
+        }
+    }
     private class Arrow : ReplacementSpan() {
         override fun getSize(p: Paint, t: CharSequence, s: Int, e: Int, fm: Paint.FontMetricsInt?) = (p.textSize * 0.9f).toInt()
         override fun draw(c: Canvas, t: CharSequence, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) = arrow(c, t[s] == '←', x, y, p)
@@ -120,6 +141,33 @@ object Icons {
         override fun getSize(p: Paint, t: CharSequence, s: Int, e: Int, fm: Paint.FontMetricsInt?) = Math.ceil(paint(p).measureText(words(t, s, e)).toDouble()).toInt()
         override fun draw(c: Canvas, t: CharSequence, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) = c.drawText(words(t, s, e), x, y.toFloat(), paint(p))
     }
+
+    /** A bus or train as the Rejseplan app shows it: what it is in a white circle, then its name in the colour of the line. */
+    private class Service(private val context: Context, private val icon: Int, private val color: Int) : ReplacementSpan() {
+        private var wide = 0 // measured when the line is laid out, always before it is drawn
+        private fun paint(p: Paint) = own.apply { set(p); typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true; isStrikeThruText = false }
+
+        override fun getSize(p: Paint, t: CharSequence, s: Int, e: Int, fm: Paint.FontMetricsInt?): Int {
+            val size = p.textSize
+            fm?.let { it.ascent = -(size * 1.18f).toInt(); it.top = it.ascent; it.descent = (size * 0.48f).toInt(); it.bottom = it.descent }
+            wide = (size * 2.55f + paint(p).measureText(t, s + 1, e - 1)).toInt()
+            return wide
+        }
+
+        override fun draw(c: Canvas, t: CharSequence, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) {
+            val size = p.textSize; val mid = y - size * 0.35f
+            fun pill(from: Float, to: Float, half: Float, ink: Int) { box.set(from, mid - half, to, mid + half); c.drawRoundRect(box, half, half, fill.apply { style = Paint.Style.FILL; this.color = ink }) }
+            pill(x, x + wide, size * 0.82f, GROUND)
+            val r = size * 0.65f; val cx = x + size * 0.82f
+            pill(cx - r, cx + r, r, dark); pill(cx - r + size * 0.06f, cx + r - size * 0.06f, r - size * 0.06f, Color.WHITE)
+            val half = (size * 0.44f).toInt()
+            picture(context, icon, dark).run { setBounds(cx.toInt() - half, mid.toInt() - half, cx.toInt() + half, mid.toInt() + half); draw(c) }
+            pill(x + size * 1.6f, x + wide - size * 0.17f, size * 0.65f, color)
+            c.drawText(t, s + 1, e - 1, x + size * 1.99f, y.toFloat(), paint(p).apply { this.color = if (this@Service.color == YELLOW || this@Service.color == ORANGE) dark else Color.WHITE })
+        }
+    }
+    private val GROUND = Color.rgb(0xE3, 0xE5, 0xE8)
+    private val OFF = Color.rgb(0x7B, 0x84, 0x90)
 
     private class Badge(private val context: Context, private val look: Look, private val key: Boolean, private val off: Boolean) : ReplacementSpan() {
         private val dp = context.resources.displayMetrics.density

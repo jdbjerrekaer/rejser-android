@@ -60,23 +60,23 @@ class RowAdapter(private val on: Activity, private val list: ListView) : BaseAda
     override fun getCount() = rows.size
     override fun getItem(position: Int) = rows[position]
     override fun getItemId(position: Int) = position.toLong()
-    override fun getViewTypeCount() = 3
+    override fun getViewTypeCount() = 4
     // A text view that once held a badge keeps the taller line on old Android, so those rows are not reused for plain ones.
-    override fun getItemViewType(position: Int) = rows[position].let { if (it.large) 1 else if (Icons.badged(it.name + it.sub)) 2 else 0 }
+    override fun getItemViewType(position: Int) = rows[position].let { if (it.trip) 3 else if (it.large) 1 else if (Icons.badged(it.name + it.sub)) 2 else 0 }
 
     override fun getView(position: Int, old: View?, parent: ViewGroup): View {
         val r = rows[position]
-        val v = old ?: on.layoutInflater.inflate(if (r.large) R.layout.row_next else R.layout.row, parent, false).also { it.tag = if (r.large) Large(it) else Line(it) }
+        val v = old ?: on.layoutInflater.inflate(if (r.trip) R.layout.card else if (r.large) R.layout.row_next else R.layout.row, parent, false).also { it.tag = if (r.trip) Card(it) else if (r.large) Large(it) else Line(it) }
         when (val views = v.tag) {
             is Large -> if (views.row?.looksLike(r) != true) { views.row = r; large(views, r) }
+            is Card -> if (views.row?.looksLike(r) != true) { views.row = r; card(views, r) }
             is Line -> if (views.row?.looksLike(r) != true) { views.row = r; line(views, r) }
         }
         number(v.tag, position)
         return v
     }
 
-    private class Large(val all: View) {
-        private val v = all
+    private class Large(v: View) {
         var row: Row? = null
         val number: TextView = v.findViewById(R.id.number); val head: TextView = v.findViewById(R.id.head); val big: TextView = v.findViewById(R.id.big)
         val name: TextView = v.findViewById(R.id.name); val right: TextView = v.findViewById(R.id.right); val chain: TextView = v.findViewById(R.id.chain)
@@ -88,13 +88,6 @@ class RowAdapter(private val on: Activity, private val list: ListView) : BaseAda
         if (r.number.isEmpty()) v.number.write("")
         v.head.write(r.head); v.big.write(r.big); v.name.write(r.name); v.right.write(r.right); v.chain.write(r.chain)
         v.place.write(r.place)
-        // In the list of trips the large line says what to do, and the place under it is quieter.
-        val listed = r.head.isEmpty()
-        v.place.setTextColor(if (listed) muted else text); v.place.textSize = if (listed) 16f else 18f
-        v.place.setPadding(0, v.place.paddingTop, 0, ((if (listed) 16 else 6) * dp).toInt())
-        v.chain.setPadding(0, ((if (listed) 8 else 2) * dp).toInt(), 0, 0)
-        val space = ((if (listed) 20 else 12) * dp).toInt()
-        v.all.setPadding(v.all.paddingLeft, space, v.all.paddingRight, space)
         v.sub.write(r.sub); v.alert.write(r.alert)
         v.later.visibility = if (r.later.isEmpty()) View.GONE else View.VISIBLE
         while (v.later.childCount > r.later.size) v.later.removeViewAt(r.later.size)
@@ -104,8 +97,26 @@ class RowAdapter(private val on: Activity, private val list: ListView) : BaseAda
             val time = line.findViewById<TextView>(R.id.time)
             time.write(Clock.hm(t.leaves)); time.setTextColor(if (delay > 0) late else text)
             line.findViewById<TextView>(R.id.name).write(Icons.line(first.line) + if (delay > 0) "  +$delay min" else "")
-            line.findViewById<TextView>(R.id.right).write("→ " + Clock.hm(t.end))
+            line.findViewById<TextView>(R.id.right).write("› " + Clock.hm(t.end))
         }
+    }
+
+    private class Card(v: View) {
+        var row: Row? = null
+        val big: TextView = v.findViewById(R.id.big); val clock: View = v.findViewById(R.id.clock); val planned: TextView = v.findViewById(R.id.planned); val time: TextView = v.findViewById(R.id.time)
+        val name: TextView = v.findViewById(R.id.name); val right: TextView = v.findViewById(R.id.right); val chain: TextView = v.findViewById(R.id.chain); val alert: TextView = v.findViewById(R.id.alert)
+        init { planned.strike(true) }
+    }
+
+    private fun card(v: Card, r: Row) {
+        val moved = r.call != null && r.call.late != 0L && !r.cancelled
+        v.big.write(r.big); v.chain.write(r.chain, r.cancelled); v.alert.write(r.alert)
+        v.clock.visibility = if (r.call == null) View.GONE else View.VISIBLE
+        v.planned.write(if (moved) Clock.hm(r.call!!.planned) else "")
+        v.time.write(r.call?.let { Clock.hm(it.time) }.orEmpty()); v.time.strike(r.cancelled)
+        v.time.setTextColor(if (moved) late else if (r.cancelled) muted else text)
+        v.name.write(r.name); v.name.setTextColor(if (r.cancelled) muted else text)
+        v.right.write(if (r.cancelled) "Aflyst" else r.right); v.right.setTextColor(if (r.cancelled) late else text)
     }
 
     private class Line(v: View) {
@@ -129,8 +140,6 @@ class RowAdapter(private val on: Activity, private val list: ListView) : BaseAda
             v.icon.setImageResource(r.icon); v.icon.contentDescription = r.iconSays
             v.icon.imageTintList = ColorStateList.valueOf(if (r.icon == R.drawable.ic_here_off) late else accent)
         }
-        val space = ((if (r.trip) 17 else 6) * dp).toInt()
-        v.all.setPadding(v.all.paddingLeft, space, v.all.paddingRight, space)
         v.rail.visibility = if (r.rail == null) View.GONE else View.VISIBLE
         r.rail?.let { v.rail.set(it.first, it.second, it.third) }
 
@@ -145,14 +154,14 @@ class RowAdapter(private val on: Activity, private val list: ListView) : BaseAda
         v.name.strike(r.cancelled && r.strong) // the times, not the name of a stop
         v.name.bold(r.strong)
         v.name.textSize = if (r.quiet) 14f else 18f
-        v.name.setPadding(0, if (r.quiet && r.call != null) ((if (r.trip) 2 else 4) * dp).toInt() else 0, 0, 0) // on the same line as the larger time
+        v.name.setPadding(0, if (r.quiet && r.call != null) (4 * dp).toInt() else 0, 0, 0) // on the same line as the larger time
 
         // A cancelled one is grey and struck out, with the word where the eye lands.
         v.right.write(if (r.cancelled) "Aflyst" else r.right)
         v.right.setTextColor(if (r.cancelled) late else if (r.quiet) muted else text)
         v.right.textSize = if (r.cancelled) 18f else 14f
         v.right.bold(r.cancelled)
-        v.right.setPadding(v.right.paddingLeft, if (r.cancelled) 0 else ((if (r.trip) 2 else 4) * dp).toInt(), 0, 0)
+        v.right.setPadding(v.right.paddingLeft, if (r.cancelled) 0 else (4 * dp).toInt(), 0, 0)
 
         v.sub.write(r.sub, r.cancelled)
         v.sub.setTextColor(if (r.number.isEmpty()) muted else text)

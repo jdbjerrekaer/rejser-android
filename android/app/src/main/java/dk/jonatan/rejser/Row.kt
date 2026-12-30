@@ -8,7 +8,7 @@ class Row(
     val icon: Int = 0, val iconSays: String = "",
     val key: String = name + sub, val okText: String = "", val hold: (() -> Unit)? = null, val ok: (() -> Unit)? = null,
 ) {
-    val large get() = big.isNotEmpty() || head.isNotEmpty()
+    val large get() = !trip && (big.isNotEmpty() || head.isNotEmpty())
     private val look = listOf(name, sub, right, alert, call, showsClock, cancelled, strong, quiet, greyTime, trip, number, rail, big, place, head, chain, later, icon, iconSays, key)
     fun looksLike(o: Row) = look == o.look
 }
