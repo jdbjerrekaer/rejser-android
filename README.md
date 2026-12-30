@@ -13,7 +13,7 @@ The official Rejseplanen app needs Android 8. Rejser does the part you need ever
 - **Learns on the phone.** It counts which trips you use, when, and on weekdays or weekends. That stays on the phone.
 - **Asks for home, then for work.** One question at a time, and it asks again until it has both. Then the start screen opens with the trip there as number 1 and the way back as number 2.
 - **Shows what goes wrong.** Delays, cancellations, platforms and the time you have to change.
-- **Starts from where you are.** "Min placering" is the first choice under "Fra". The app looks once, only when you pick it, sends the position to Transitous to find trips, and does not add it to your places.
+- **Starts from where you are.** "Min placering" is the first choice under "Fra". If you have allowed it, the app starts looking when you open a new trip, so the answer is ready sooner. The position is only sent to Transitous when you pick it, and is not added to your places.
 - **Has two widgets.** One shows the next departure. The other is a search bar that opens the app ready to type.
 - **Works with a bad connection.** Without internet it shows the last trips it saw, and says when that was.
 

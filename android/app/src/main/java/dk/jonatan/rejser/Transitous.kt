@@ -22,6 +22,7 @@ import java.util.UUID
  */
 object Transitous {
     private const val BASE = "https://api.transitous.org/api/"
+    private const val AGENT = "Rejser/${BuildConfig.VERSION_NAME} (+https://github.com/jdbjerrekaer/rejser-android)"
 
     fun places(query: String): List<Place> {
         val found = JSONArray(get("v1/geocode", "text" to query, "language" to "da", "numResults" to "20",
@@ -116,14 +117,22 @@ object Transitous {
         return fetch(url, whole = place).also { text -> file?.let { runCatching { it.writeText(text) } } }
     }
 
+    @Volatile private var talked = 0L
+    /** Opens the connection before there is something to ask, so the first answer comes sooner. */
+    fun connect() {
+        if (System.currentTimeMillis() - talked < 30_000) return // still open
+        val c = URL(BASE.removeSuffix("api/")).openConnection() as HttpURLConnection
+        runCatching { c.requestMethod = "HEAD"; c.connectTimeout = 10_000; c.readTimeout = 10_000; c.setRequestProperty("User-Agent", AGENT); c.responseCode; c.inputStream.close(); talked = System.currentTimeMillis() }
+    }
+
     private fun fetch(url: String, whole: Boolean): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 10_000; c.readTimeout = 15_000
-            c.setRequestProperty("User-Agent", "Rejser/${BuildConfig.VERSION_NAME} (+https://github.com/jdbjerrekaer/rejser-android)")
+            c.setRequestProperty("User-Agent", AGENT)
             if (c.responseCode != 200) throw ServiceError(c.responseCode)
             // Read to the end and closed, so the next question uses the same connection.
-            return c.inputStream.bufferedReader().use { if (whole) it.readText() else trimmed(it) }
+            return c.inputStream.bufferedReader().use { if (whole) it.readText() else trimmed(it) }.also { talked = System.currentTimeMillis() }
         } catch (e: IOException) { c.disconnect(); throw if (e is MalformedJsonException) ServiceError(200) else e }
     }
 

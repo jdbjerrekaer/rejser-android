@@ -12,13 +12,14 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 
-/** Where the phone is, asked for once and only when she picks "Min placering". Everything on the main thread. */
+/** Where the phone is. It starts looking when a new trip opens, but only tells when she picks "Min placering". Everything on the main thread. */
 @SuppressLint("MissingPermission") // callers look at [allowed] first
 class Here(private val context: Context) {
     private val manager = context.getSystemService(LocationManager::class.java)
     private val ui = Handler(Looper.getMainLooper())
     private var done: ((Location?) -> Unit)? = null
     private var best: Location? = null
+    private var looking = false
 
     val running get() = done != null
     val allowed get() = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -27,15 +28,26 @@ class Here(private val context: Context) {
 
     /** Calls [then] with null when 20 seconds gave nothing better than 500 m. */
     fun find(then: (Location?) -> Unit) {
-        stop()
         done = then
-        val fresh = sources.mapNotNull { manager.getLastKnownLocation(it) }.filter { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < 60_000_000_000 && it.accuracy <= 100 }
-        fresh.minByOrNull { it.accuracy }?.let { return finish(it) }
-        for (s in sources) manager.requestLocationUpdates(s, 0, 0f, listener, Looper.getMainLooper())
-        ui.postDelayed(late, 20_000)
+        fresh()?.let { return finish(it) }
+        look()
     }
 
-    fun stop() { done = null; best = null; ui.removeCallbacks(late); manager.removeUpdates(listener) }
+    /** Starts looking without telling anyone, so [find] has less to wait for. Never asks her for anything. */
+    fun early() { if (!looking && allowed && on && fresh() == null) look() }
+
+    private fun fresh() = sources.mapNotNull { manager.getLastKnownLocation(it) }
+        .filter { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < 60_000_000_000 && it.accuracy <= 100 }.minByOrNull { it.accuracy }
+
+    private fun look() {
+        ui.removeCallbacks(late); ui.postDelayed(late, 20_000)
+        if (!looking) for (s in sources) manager.requestLocationUpdates(s, 0, 0f, listener, Looper.getMainLooper())
+        looking = true
+    }
+
+    /** She does something else, but may still pick it. */
+    fun forget() { done = null }
+    fun stop() { done = null; best = null; looking = false; ui.removeCallbacks(late); manager.removeUpdates(listener) }
 
     private fun finish(l: Location?) { val then = done; stop(); then?.invoke(l) }
     private val late = Runnable { finish(best?.takeIf { it.accuracy <= 500 }) }

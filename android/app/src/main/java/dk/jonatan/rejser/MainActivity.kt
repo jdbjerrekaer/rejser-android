@@ -153,6 +153,7 @@ class MainActivity : Activity() {
         else if (screen == Screen.START) start()
         else if (paged && (screen == Screen.TRIPS || screen == Screen.DEPARTURES) && System.currentTimeMillis() - fetched > 3 * 60_000) load()
         if (screen == Screen.SEARCH && hereProblem.isNotEmpty() && here.allowed && here.on) { hereProblem = ""; show() } // back from the settings
+        if (screen == Screen.SEARCH) lookEarly()
         ui.post(tick)
     }
 
@@ -327,6 +328,7 @@ class MainActivity : Activity() {
             from = if (setup) placeCalled("Hjem") else null
         }
         fill()
+        if (online()) net.execute { Transitous.connect() }
         askFor(if (!whereTo && (from == null || setup && to != null)) fromField else toField)
     }
     private fun placeCalled(name: String) = saved.places.firstOrNull { saved.names[it.id] == name }
@@ -336,13 +338,16 @@ class MainActivity : Activity() {
         forgetFound(); searchFailed = false
         show() // brings the field back, and Android then picks one itself
         field.requestFocus(); field.selectAll()
+        lookEarly()
     }
+    private fun lookEarly() { if (!setup && from == null) here.early() else here.stop() }
 
     private fun forgetFound() { found = emptyList(); foundFor = "" }
     private fun fill() {
         filling = true
         fun text(p: Place?) = p?.let { if (setup) it.name else saved.name(it) }.orEmpty()
         fromField.setText(text(from)); toField.setText(text(to))
+        if (from != null) here.stop() // no need to look any more
         filling = false
     }
 
@@ -351,7 +356,7 @@ class MainActivity : Activity() {
     private fun query() = if (chosen(active) != null) "" else active.text.trim().toString()
 
     private fun search() {
-        ui.removeCallbacks(ask); here.stop(); hereProblem = ""
+        ui.removeCallbacks(ask); here.forget(); hereProblem = ""
         searchFailed = false; eager = false
         if (query().length >= 2) ui.postDelayed(ask, 350)
         show()
