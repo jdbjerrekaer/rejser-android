@@ -5,23 +5,21 @@ A Danish public transport planner for a phone with real keys.
 It is made for the Samsung Galaxy Folder2: a flip phone from 2017 with a number pad, a 480x800 screen and Android 7.1.1.
 The official Rejseplanen app needs Android 8. Rejser does the part you need every day, and every step works without touching the screen.
 
-![The start screen with the next departure, a list of trips, and one trip stop by stop](docs/screens.png)
+![The first screen with your latest trips and places, a list of trips, and one trip stop by stop](docs/screens.png)
 
 ## What it does
 
-- **Shows when to leave.** The trip you usually take at this time of day is large on the start screen, with the minutes until you must go and the next departures after it.
-- **Learns on the phone.** It counts which trips you use, when, and on weekdays or weekends. That stays on the phone.
-- **Asks for home, then for work.** One question at a time, and it asks again until it has both. Then the start screen opens with the trip there as number 1 and the way back as number 2.
+- **Opens on a new trip.** There is nothing to set up. Your latest trips and places are in the list under "Fra" and "Til", and the arrows and OK work in it at once.
+- **Keeps more than one workplace.** Any place can get a name. Save a second one as work and it becomes "Arbejde 2".
+- **Learns on the phone.** The trip you usually take at this time of day comes first. It counts which trips you use, when, and on weekdays or weekends. That stays on the phone.
 - **Shows what goes wrong.** Delays, cancellations, platforms and the time you have to change.
-- **Starts from where you are.** "Min placering" is the first choice under "Fra". If you have allowed it, the app starts looking when you open a new trip, so the answer is ready sooner. The position is only sent to Rejseplanen, or to Transitous when Rejseplanen does not answer, when you pick it, and is not added to your places.
-- **Has two widgets.** One shows the next departure. The other is a search bar that opens the app ready to type.
+- **Starts from where you are.** "Fra" is already "Min placering" when the app opens, so you only pick where to go. The app asks for permission once. Without it, or with location switched off, "Fra" is empty and your latest trips come first. The position is only sent to Rejseplanen, or to Transitous when Rejseplanen does not answer, when you look up a trip, and is not added to your places.
+- **Has two widgets.** One shows the next departure of your usual trip and opens it. The other is a search bar that opens the app ready to type.
 - **Works with a bad connection.** Without internet it shows the last trips it saw, and says when that was.
 
 It does not do tickets, prices, maps or "arrive by".
 
-![The first question, the second question, and the start screen right after](docs/search.png)
-
-![A new trip: places with icons, typing a stop, and the trips from where you are](docs/new.png)
+![Typing a stop, choosing where to go, and what you can do under the trips](docs/new.png)
 
 ![The two widgets: the next departure, and the search bar](docs/widget.png)
 
@@ -29,22 +27,18 @@ You can type `norreport` for Nørreport. The letters æ, ø and å take many pre
 
 ## The keys
 
-The grey line at the bottom of each screen says what the keys do right now.
+Everything can be done with the arrows, `OK` and Back: each thing you can do is a line in the list. These keys are shortcuts, and the grey line at the bottom of the screen names them.
 
 | Screen | Key | What happens |
 | --- | --- | --- |
-| Start | `1` to `9` | Opens that trip |
-| | `0` | New trip |
-| | `#` | Change home and work |
-| | `*` | The way back |
-| | Hold `OK` | Move or remove a trip |
+| New trip | Any letter | Types in the marked field |
+| | `OK` | Takes the marked line, or the top suggestion while you type |
+| | Hold `OK` on a line | Gives the place a name, or removes the line |
 | Trips | `←` `→` | Earlier, later |
 | | `*` | Turns the trip around |
 | | `#` | Departures from the stop, when the trip starts at one |
 | | `0830` | Leave at 08:30 |
 | One trip | `←` `→` | Previous trip, next trip |
-| New trip | `OK` | Takes the top suggestion |
-| | Hold `OK` on a place in the list | Saves it as home, work or a name of your own |
 
 ## Status
 
@@ -73,7 +67,7 @@ It is plain Kotlin and Android views with no libraries, which keeps the app at a
 | `Row.kt`, `RowAdapter.kt` | One line, and how it is drawn |
 | `Widget.kt` | The two widgets |
 | `Here.kt` | Finding where the phone is |
-| `Upcoming.kt` | The next departures on the start screen |
+| `Upcoming.kt` | The last answer for each trip |
 | `Dialogs.kt` | The menus on hold OK |
 | `Model.kt`, `Clock.kt` | Trips and stops, dates and times |
 | `Source.kt` | Asks Rejseplanen, then Transitous if that fails |

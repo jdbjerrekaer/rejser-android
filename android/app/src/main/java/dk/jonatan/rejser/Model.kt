@@ -13,6 +13,8 @@ data class Place(val id: String, val name: String, val area: String) {
     val isHere get() = name == HERE
     companion object {
         const val HERE = "Min placering"
+        /** "Min placering" while the phone still looks for it. */
+        val FINDING = here(0.0, 0.0)
         fun here(lat: Double, lon: Double) = Place(String.format(Locale.US, "%.5f,%.5f", lat, lon), HERE, "")
     }
 }

@@ -35,12 +35,25 @@ class ClockTest {
         assertEquals("Kongens Nytorv St. (Metro)", Transitous.stopName("Kongens Nytorv St.(Metro)")); assertEquals("Valby St., Lyshøjgårdsvej", Transitous.stopName("Valby St., Lyshøjgårdsvej (Lyshøjgårdsvej)")); assertEquals("Odense St.", Transitous.stopName("Odense st")); assertEquals("Aarhus H (Letbane)", Transitous.stopName("Aarhus H (Letbane)"))
     }
 
-    @Test fun tripsKeepTheirNumber() {
+    @Test fun nineTripsAtMost() {
         val nine = (1..9).map { "$it" }
         assertEquals(nine, Saved.numbered(nine, "3", { it }) { 0 })
         assertEquals(nine.take(8) + "new", Saved.numbered(nine, "new", { it }) { 1 })
         assertEquals(listOf("1", "2", "3", "new") + nine.drop(4), Saved.numbered(nine, "new", { it }) { if (it == "4") 0 else 5 })
         assertEquals(listOf("1", "2"), Saved.numbered(listOf("1"), "2", { it }) { 0 })
+    }
+
+    @Test fun `two workplaces stay two places`() {
+        assertEquals("Arbejde", Saved.free("Arbejde", listOf("Hjem")))
+        assertEquals("Arbejde 2", Saved.free("Arbejde", listOf("Hjem", "arbejde")))
+        assertEquals("Arbejde 3", Saved.free("Arbejde", listOf("Arbejde", "Arbejde 2")))
+    }
+
+    @Test fun `offers the likely trip first, then the newest`() {
+        val day = 24 * 3_600_000L; val monday = 1767571200000L + 6 * 3_600_000L
+        val uses = listOf(Habit.Use("mum", monday + day + day / 2), Habit.Use("shop", monday + day + day / 3), Habit.Use("work", monday + day), Habit.Use("work", monday))
+        assertEquals(listOf("work", "mum", "shop", "never opened"), Habit.ordered(listOf("never opened", "shop", "mum", "work"), uses, monday + 2 * day))
+        assertEquals(listOf("mum"), Habit.ordered(listOf("mum"), uses, monday)) // the others are removed
     }
 
     @Test fun learnsTheCommute() {

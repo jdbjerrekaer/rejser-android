@@ -6,7 +6,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 
-/** Her places, newest first, her numbered trips, and the last answer for each trip. */
+/** Her places, newest first, her trips, and the last answer for each trip. */
 class Saved(private val context: Context) {
     private val prefs = context.getSharedPreferences("saved", Context.MODE_PRIVATE)
     var places: List<Place> = read("places").map(::place); private set
@@ -17,6 +17,9 @@ class Saved(private val context: Context) {
 
     /** The trip she most likely wants now. */
     fun likely(now: Long): Pair<Place, Place>? = routes.associateBy(::key).let { known -> known[Habit.guess(uses.filter { it.trip in known }, now)] } ?: routes.firstOrNull()
+
+    /** Her trips in the order to offer them. */
+    fun ordered(now: Long): List<Pair<Place, Place>> = routes.associateBy(::key).let { known -> Habit.ordered(routes.map(::key), uses, now).mapNotNull(known::get) }
 
     fun name(p: Place) = names[p.id] ?: p.name
 
@@ -34,17 +37,13 @@ class Saved(private val context: Context) {
         write()
     }
     fun travelsAt(from: Place, to: Place, at: Long) { uses = Habit.retime(uses, key(from to to), System.currentTimeMillis(), at); write() }
-    /** Has a number, or can get one without taking it from another trip. */
+    /** Is saved, or can be without pushing out another trip. */
     fun hasRoom(from: Place, to: Place) = routes.size < 9 || routes.any { key(it) == key(from to to) }
-    /** To work is number 1 and home again number 2, unless she has them already. */
-    fun commute(home: Place, work: Place) {
-        if (routes.any { key(it) == key(home to work) }) return
-        routes = (listOf(home to work, work to home) + routes).distinctBy(::key).take(9)
-        write()
-    }
-    fun first(r: Pair<Place, Place>) { routes = listOf(r) + (routes - r); write() }
-    fun rename(p: Place, name: String) {
-        val old = names.entries.firstOrNull { it.value.equals(name, ignoreCase = true) }?.key
+    /** She has one home: when it moves, its trips move along. Any other name that is taken gets a number, so two workplaces stay two places. */
+    fun rename(p: Place, wanted: String) {
+        val home = wanted.equals("Hjem", ignoreCase = true)
+        val name = if (home) "Hjem" else free(wanted, names.filterKeys { it != p.id }.values)
+        val old = if (home) names.entries.firstOrNull { it.value == name }?.key else null
         if (old != null && old != p.id) {
             fun moved(x: Place) = if (x.id == old) p else x
             val before = routes.map(::key)
@@ -52,7 +51,7 @@ class Saved(private val context: Context) {
             uses = uses.map { u -> before.indexOf(u.trip).let { if (it < 0) u else u.copy(trip = key(after[it])) } }
             routes = after.distinctBy(::key).filter { it.first.id != it.second.id }
         }
-        names = names.filterValues { !it.equals(name, ignoreCase = true) } + (p.id to name) // one "Hjem" only
+        names = names.filterValues { it != name } + (p.id to name)
         used(p)
     }
     fun forget(p: Place) { names = names - p.id; places = places.filter { it.id != p.id }; write() }
@@ -62,7 +61,9 @@ class Saved(private val context: Context) {
         private val disk = Executors.newSingleThreadExecutor()
         fun key(r: Pair<Place, Place>) = r.first.id + ">" + r.second.id
 
-        /** A trip keeps its number, so 1 is always the same one. With nine, a new one takes the number she uses least. */
+        fun free(name: String, taken: Collection<String>) = (sequenceOf(name) + generateSequence(2) { it + 1 }.map { "$name $it" }).first { n -> taken.none { it.equals(n, ignoreCase = true) } }
+
+        /** Nine at most: a new one then replaces the one she uses least. */
         fun <T> numbered(all: List<T>, new: T, key: (T) -> String, used: (T) -> Int): List<T> {
             if (all.any { key(it) == key(new) }) return all
             if (all.size < 9) return all + new

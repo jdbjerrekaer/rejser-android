@@ -15,10 +15,6 @@ class Lines(private val asked: () -> Long?, private val open: (Trip) -> Unit) {
         // Too late to walk to, unless she is probably on her way already. There first, not just off first.
         return left.filter { !it.walksFirst || it.start > now - 30_000 || it.key in offered }.ifEmpty { left }.minByOrNull { it.end }
     }
-    /** What to show under [first] on the start screen: the ones after it that she can still take. */
-    fun after(first: Trip, all: List<Trip>, now: Long) =
-        all.filter { it.leaves / 60_000 > first.leaves / 60_000 && it.start > now - 30_000 && !it.cancelled }.sortedBy { it.leaves }.distinctBy { Clock.hm(it.leaves) + it.rides.first().line }.take(3)
-
     fun trips(all: List<Trip>): List<Row> { val large = next(all, asked() ?: System.currentTimeMillis()); return all.map { card(it, it === large) } }
 
     /** When the bus itself leaves, never when she must leave the door: those two side by side read as a wrong delay. */

@@ -30,9 +30,13 @@ import kotlin.concurrent.thread
  * The phone is slow: read, parse and save in the background, and only touch what changes.
  */
 class MainActivity : Activity() {
-    private enum class Screen { START, SEARCH, TRIPS, TRIP, DEPARTURES }
+    private enum class Screen { SEARCH, TRIPS, TRIP, DEPARTURES }
 
-    companion object { const val NEW_TRIP = "dk.jonatan.rejser.NEW_TRIP" }
+    companion object {
+        const val NEW_TRIP = "dk.jonatan.rejser.NEW_TRIP"
+        const val SHOW_TRIP = "dk.jonatan.rejser.SHOW_TRIP"
+        const val TRIP = "trip"
+    }
 
     private lateinit var saved: Saved
     private lateinit var here: Here
@@ -53,8 +57,7 @@ class MainActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private val net = Executors.newCachedThreadPool()
 
-    private var screen = Screen.START
-    private var fromStart = false // Back from the trips goes where she came from
+    private var screen = Screen.SEARCH
     private var from: Place? = null
     private var to: Place? = null
     private var filling = false // the app itself is writing in a field
@@ -66,6 +69,8 @@ class MainActivity : Activity() {
 
     private var time: Long? = null // null = now
     private var digits = "" // a time being typed
+        set(v) { field = v; typing = false }
+    private var typing = false // asked for a time, no digit yet
     private var trips = Page.empty<Trip>()
     private var departures = Page.empty<Departure>()
     private var trip: Trip? = null
@@ -78,21 +83,19 @@ class MainActivity : Activity() {
     private var asked = 0 // answers to older questions are dropped
     private var leftAt = 0L
     private var viaTrips = false // departures opened from a trip list
-    private var setup = false // asking for her home, then her work, one at a time
-    private var ready = false // just set up: the start screen says so, once
     private var eager = false // OK was pressed before the suggestions came
-    private var guess: Pair<Place, Place>? = null // the trip shown large on the start screen
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         setContentView(R.layout.main)
         saved = Saved(this); here = Here(this)
-        upcoming = Upcoming(saved, net) { ui.post(it) }
+        upcoming = Upcoming(saved)
         Source.cache = cacheDir; net.execute { Source.tidy() }
         fromField = findViewById(R.id.from); toField = findViewById(R.id.to); list = findViewById(R.id.list); keys = findViewById(R.id.keys)
         title = findViewById(R.id.title); status = findViewById(R.id.status); whenline = findViewById(R.id.whenline)
         active = toField
         adapter = RowAdapter(this, list)
+        list.addFooterView(layoutInflater.inflate(R.layout.credit, list, false), null, false)
         list.adapter = adapter
         for (f in listOf(fromField, toField)) {
             f.setOnEditorActionListener { _, _, e -> if (e == null) submit(); true }
@@ -102,7 +105,7 @@ class MainActivity : Activity() {
                 // From "Fra" too, Down goes to the list that belongs to it, not to "Til".
                 val toList = code == KeyEvent.KEYCODE_DPAD_DOWN && adapter.count > 0
                 if (toList && down) { list.requestFocus(); list.setSelection(0) }
-                isOk(code) || toList || (code == KeyEvent.KEYCODE_DPAD_UP && (setup || f == fromField)) // nothing above; keeps the text marked
+                isOk(code) || toList || (code == KeyEvent.KEYCODE_DPAD_UP && f == fromField) // nothing above; keeps the text marked
             }
             f.setOnFocusChangeListener { _, has ->
                 if (!has) return@setOnFocusChangeListener showKeys()
@@ -133,37 +136,41 @@ class MainActivity : Activity() {
         }
         list.setOnItemClickListener { _, _, position, _ -> adapter.rows.getOrNull(position)?.ok?.invoke() }
         list.setOnItemLongClickListener { _, _, position, _ -> adapter.rows.getOrNull(position)?.hold?.invoke(); true }
-        // "Tidligere" and "Senere" are lines in the list for touch only; the keys have the arrows.
-        list.viewTreeObserver.addOnTouchModeChangeListener { ui.postDelayed({ show() }, 600) } // later, or the redraw swallows the tap itself
-        start()
+        list.viewTreeObserver.addOnTouchModeChangeListener { ui.postDelayed({ show() }, 600) } // the marks differ; later, or the redraw swallows the tap itself
+        newTrip()
         if (state == null) opened(intent)
+        // Once. If she says no, "Min placering" in the list still asks.
+        val own = getPreferences(Context.MODE_PRIVATE)
+        if (!here.allowed && !own.getBoolean("askedHere", false)) { own.edit().putBoolean("askedHere", true).apply(); askHere(2) }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); opened(intent) }
-    /** From the search widget. Until home and work are set, the app asks for those first. */
+    /** From one of the widgets. */
     private fun opened(intent: Intent) {
-        if (intent.action != NEW_TRIP || setup) return
-        leftAt = 0 // or a long time away would bring her back to the start screen
-        newTrip(clear = true, whereTo = true) // the widget asks "Hvor vil du hen?"
+        val shown = saved.routes.firstOrNull { Saved.key(it) == intent.getStringExtra(TRIP) }
+        when {
+            intent.action == NEW_TRIP -> newTrip(whereTo = true) // it asks "Hvor vil du hen?"
+            intent.action == SHOW_TRIP && shown != null -> { leave(); go(shown.first, shown.second) }
+            else -> return
+        }
+        leftAt = 0 // or a long time away would bring her back to a new trip
     }
 
     override fun onStart() {
         super.onStart()
-        if (leftAt > 0 && System.currentTimeMillis() - leftAt > 30 * 60_000) start()
-        else if (screen == Screen.START) start()
+        if (leftAt > 0 && System.currentTimeMillis() - leftAt > 30 * 60_000) newTrip()
         else if (paged && (screen == Screen.TRIPS || screen == Screen.DEPARTURES) && System.currentTimeMillis() - fetched > 3 * 60_000) load()
         if (screen == Screen.SEARCH && hereProblem.isNotEmpty() && here.allowed && here.on) { hereProblem = ""; show() } // back from the settings
-        if (screen == Screen.SEARCH) lookEarly()
+        if (screen == Screen.SEARCH) { if (from?.isHere == true) locate() else lookEarly() } // she may have moved
         ui.post(tick)
     }
 
-    override fun onStop() { super.onStop(); leftAt = System.currentTimeMillis(); ready = false; here.stop(); ui.removeCallbacks(tick); ui.removeCallbacks(seen); Widget.refresh(this) }
+    override fun onStop() { super.onStop(); leftAt = System.currentTimeMillis(); here.stop(); ui.removeCallbacks(tick); Widget.refresh(this) }
     override fun onDestroy() { super.onDestroy(); asked++; net.shutdownNow() }
 
     /** Keeps "om 5 min" right, and the delays fresh while she looks at them. */
     private val tick = object : Runnable {
         override fun run() {
-            if (screen == Screen.START) { peek(); show() }
             val live = screen == Screen.TRIPS || screen == Screen.DEPARTURES
             if (screen == Screen.TRIP && !busy && old()) refreshTrip()
             if (live && !busy && digits.isEmpty() && old()) load(quiet = true) else if (live) show()
@@ -179,15 +186,13 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
-            digits.isNotEmpty() -> { digits = ""; show() }
+            typing || digits.isNotEmpty() -> { digits = ""; show() }
             screen == Screen.TRIP -> { screen = Screen.TRIPS; show(); list.setSelection(adapter.rows.indexOfFirst { it.key == trip?.key }.coerceAtLeast(0)) }
-            screen == Screen.START -> super.onBackPressed()
             screen == Screen.DEPARTURES && viaTrips -> { screen = Screen.TRIPS; load() }
-            screen != Screen.SEARCH -> if (fromStart) start() else newTrip(clear = false)
-            query().isNotEmpty() && active.hasFocus() -> active.setText("")
-            list.hasFocus() && !list.isInTouchMode -> active.requestFocus()
-            setup && active == toField -> askFor(fromField)
-            saved.routes.isNotEmpty() -> start()
+            screen != Screen.SEARCH -> newTrip()
+            query().isNotEmpty() -> if (list.hasFocus() && !list.isInTouchMode) active.requestFocus() else active.setText("")
+            from?.isHere == true && to == null && active == toField -> super.onBackPressed() // as it opened
+            from != null || to != null -> newTrip()
             else -> super.onBackPressed()
         }
     }
@@ -195,16 +200,6 @@ class MainActivity : Activity() {
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val first = e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0
         val number = e.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9
-        if (screen == Screen.START && (number || e.keyCode == KeyEvent.KEYCODE_POUND)) {
-            // Like speed dial: the number in front of the line.
-            if (first) adapter.rows.firstOrNull { it.number == if (number) "${e.keyCode - KeyEvent.KEYCODE_0}" else "#" }?.ok?.invoke()
-            return true
-        }
-        if (screen == Screen.START && e.keyCode == KeyEvent.KEYCODE_STAR) {
-            val row = adapter.rows.getOrNull(maxOf(0, list.selectedItemPosition))
-            if (first) saved.routes.firstOrNull { Saved.key(it) == row?.key }?.let { leave(); screen = Screen.TRIPS; fromStart = true; from = it.first; to = it.second; turnAround() }
-            return true
-        }
         val up = e.keyCode == KeyEvent.KEYCODE_DPAD_UP
         if (reading() && (up || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
             val more = if (up) list.canScrollVertically(-1) else list.canScrollVertically(1)
@@ -221,7 +216,7 @@ class MainActivity : Activity() {
             if (number) { if (first) typeTime(e.keyCode - KeyEvent.KEYCODE_0); return true }
             if (digits.isNotEmpty() && e.keyCode == KeyEvent.KEYCODE_DEL) { if (first) { digits = digits.dropLast(1); show() }; return true }
             if (screen == Screen.TRIPS && e.keyCode == KeyEvent.KEYCODE_STAR) { if (first) turnAround(); return true }
-            if (screen == Screen.TRIPS && e.keyCode == KeyEvent.KEYCODE_POUND) { if (first && from?.isStop == true) { viaTrips = true; screen = Screen.DEPARTURES; load() }; return true }
+            if (screen == Screen.TRIPS && e.keyCode == KeyEvent.KEYCODE_POUND) { if (first && from?.isStop == true) openBoard(); return true }
         }
         if (screen == Screen.SEARCH && e.keyCode == KeyEvent.KEYCODE_DPAD_UP && list.hasFocus() && list.selectedItemPosition <= 0) {
             if (first) active.requestFocus()
@@ -243,7 +238,7 @@ class MainActivity : Activity() {
 
     private var marks = 0 // what shows the chosen row
     private var shown: Screen? = null
-    private fun reading() = screen == Screen.TRIP || screen == Screen.DEPARTURES && !list.isInTouchMode
+    private fun reading() = screen == Screen.TRIP
 
     /** Four digits set the time: 0830 is the next time it is 08:30. */
     private fun typeTime(digit: Int) {
@@ -271,83 +266,38 @@ class MainActivity : Activity() {
         load()
     }
 
-    // ---- Start screen
-
-    /** Her trips, each with a fixed number. The first time there are none, so straight to a new one. */
-    private fun start() {
-        if (saved.routes.isEmpty()) return newTrip(clear = true, first = "Hjem" !in saved.names.values || "Arbejde" !in saved.names.values)
-        leave()
-        screen = Screen.START
-        guess = saved.likely(System.currentTimeMillis())
-        guess?.let(upcoming::last) // the last answer stands there until the new one comes
-        show(first = true)
-        peek()
-        ui.removeCallbacks(seen); ui.postDelayed(seen, 5_000)
-    }
-    /** She looked at the large trip and needed nothing else, so the guess was right. */
-    private val seen = Runnable { val g = guess; if (screen == Screen.START && !ready && g != null && list.selectedItemPosition <= 0) saved.used(g.first, g.second) }
-
-    private fun peek() { if (online()) upcoming.refresh(guess) { if (screen == Screen.START) show() } }
-
     private fun why(e: Throwable?) = if (e is IOException && e !is ServiceError) "Ingen forbindelse" else "Rejsetjenesten svarer ikke"
-    private fun leave() { here.stop(); hereProblem = ""; ui.removeCallbacks(ask); ui.removeCallbacks(seen); asked++; busy = false; digits = ""; time = null; problem = "" }
-
-    private fun startRows(): List<Row> {
-        val now = System.currentTimeMillis()
-        val hint = "* = modsat vej \u2003 Hold OK = flyt, fjern"
-        val rows = saved.routes.mapIndexed { i, r ->
-            val key = Saved.key(r); val number = "${i + 1}"
-            val name = saved.name(r.first) + " → " + saved.name(r.second)
-            val answer = upcoming[r]
-            val recent = now - (answer?.at ?: 0) < 5 * 60_000
-            val trip = answer?.let { lines.next(it.trips, now) }
-            val next = trip?.let(lines::big)
-            val hold = { routeMenu(r) }; val ok = { go(r.first, r.second, start = true) }
-            if (r == guess) Row(
-                next?.name.orEmpty(), if (next != null && !recent) "Set kl. ${Clock.hm(answer.at)}, uden nye forsinkelser" else "", next?.right.orEmpty(), next?.alert.orEmpty(),
-                number = number, head = name, big = next?.big.orEmpty(), chain = next?.chain.orEmpty(), later = if (trip == null) emptyList() else lines.after(trip, answer.trips, now),
-                place = next?.place ?: if (!online()) "Ingen forbindelse" else if (upcoming.failed(r)) "Rejsetjenesten svarer ikke" else if (recent) "Ingen rejser fundet" else "Henter næste afgang",
-                key = key, okText = hint, hold = hold, ok = ok,
-            ) else Row(
-                name, if (next != null && recent) (if (next.big.startsWith("Gå")) next.big else "Kører " + next.big.lowercase()) + ", " + Icons.line(trip.rides.first().line) else "", alert = if (recent) next?.alert.orEmpty() else "",
-                number = number, key = key, okText = hint, hold = hold, ok = ok,
-            )
-        }
-        return rows.sortedBy { it.key != guess?.let(Saved::key) } + Row("Ny rejse", number = "0", okText = "OK = ny rejse") { newTrip(clear = true) } +
-            Row("Hjem og arbejde", number = "#", okText = "OK = ret adresserne") { newTrip(clear = true, first = true) }
-    }
+    private fun leave() { here.stop(); hereProblem = ""; ui.removeCallbacks(ask); asked++; busy = false; digits = ""; time = null; problem = "" }
 
     // ---- New trip
 
-    private fun newTrip(clear: Boolean, first: Boolean = false, whereTo: Boolean = false) {
-        setup = first
+    /** The first screen. */
+    private fun newTrip(whereTo: Boolean = false) {
         leave()
         screen = Screen.SEARCH
-        if (clear) {
-            to = if (setup) placeCalled("Arbejde") else null
-            from = if (setup) placeCalled("Hjem") else null
-        }
+        from = null; to = null
         fill()
         if (online()) net.execute { Source.connect() }
-        askFor(if (!whereTo && (from == null || setup && to != null)) fromField else toField)
+        val starts = here.allowed && here.on // from where she is, unless she changes it
+        if (starts) locate()
+        askFor(if (starts || whereTo) toField else fromField)
     }
-    private fun placeCalled(name: String) = saved.places.firstOrNull { saved.names[it.id] == name }
-
     private fun askFor(field: EditText) {
         active = field
         forgetFound(); searchFailed = false
         show() // brings the field back, and Android then picks one itself
         field.requestFocus(); field.selectAll()
+        // She starts in the list: the marked line shows what the arrows and OK do. Typing still lands in the field.
+        if (chosen(field) == null && field.text.isEmpty() && adapter.rows.any { it.ok != null } && !list.isInTouchMode) { list.requestFocus(); list.setSelection(0) }
         lookEarly()
     }
-    private fun lookEarly() { if (!setup && from == null) here.early() else here.stop() }
+    private fun lookEarly() { if (from == null) here.early() else if (from != Place.FINDING) here.stop() }
 
     private fun forgetFound() { found = emptyList(); foundFor = "" }
     private fun fill() {
         filling = true
-        fun text(p: Place?) = p?.let { if (setup) it.name else saved.name(it) }.orEmpty()
-        fromField.setText(text(from)); toField.setText(text(to))
-        if (from != null) here.stop() // no need to look any more
+        fromField.setText(from?.let(saved::name).orEmpty()); toField.setText(to?.let(saved::name).orEmpty())
+        if (from != null && from != Place.FINDING) here.stop() // no need to look any more
         filling = false
     }
 
@@ -356,7 +306,7 @@ class MainActivity : Activity() {
     private fun query() = if (chosen(active) != null) "" else active.text.trim().toString()
 
     private fun search() {
-        ui.removeCallbacks(ask); here.forget(); hereProblem = ""
+        ui.removeCallbacks(ask); if (from != Place.FINDING) here.forget(); hereProblem = ""
         searchFailed = false; eager = false
         if (query().length >= 2) ui.postDelayed(ask, 350)
         show()
@@ -384,14 +334,13 @@ class MainActivity : Activity() {
         val top = adapter.rows.firstOrNull()
         when {
             query().isNotEmpty() -> if (top?.ok != null) top.ok.invoke() else eager = query().length >= 2
-            chosen(active) == null -> if (canDepart() && active.text.isEmpty()) openDepartures()
-            else -> proceed()
+            chosen(active) != null -> proceed()
         }
     }
 
     private fun pick(p: Place) {
         if (active == fromField) from = p else to = p
-        if (setup) { saved.rename(p, if (active == fromField) "Hjem" else "Arbejde"); upcoming.forget() } else saved.used(p)
+        saved.used(p)
         fill()
         proceed()
     }
@@ -399,23 +348,35 @@ class MainActivity : Activity() {
     /** Sets "Fra" to where she is. */
     private fun fromHere() {
         when {
-            here.running -> return
             !here.allowed && hereBlocked -> return startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
-            !here.allowed -> return requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1)
+            !here.allowed -> return askHere(1)
             !here.on -> { hereProblem = "Placering er slået fra på telefonen"; hereKey = "OK = slå placering til"; show(); return startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
         }
         hereProblem = ""
-        here.find { l ->
-            if (l == null) { hereProblem = "Kunne ikke finde dig"; hereKey = "OK = prøv igen"; return@find show() }
-            from = Place.here(l.latitude, l.longitude)
-            fill()
-            proceed()
-        }
-        if (here.running) show()
+        locate()
+        proceed()
     }
+    private fun askHere(code: Int) = requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), code)
+
+    /** "Fra" says "Min placering" at once, and she can go on with "Til" while the phone looks. */
+    private fun locate() {
+        from = Place.FINDING
+        writeFrom()
+        here.find { l ->
+            if (from != Place.FINDING) return@find
+            val b = to
+            if (l != null) { from = Place.here(l.latitude, l.longitude); if (b != null) go(from!!, b) else show(); return@find }
+            from = null
+            writeFrom()
+            hereProblem = "Kunne ikke finde dig"; hereKey = "OK = prøv igen"
+            if (query().isEmpty()) askFor(fromField) else show() // she is typing where to go; "Fra" comes after that
+        }
+    }
+    private fun writeFrom() { filling = true; fromField.setText(from?.let(saved::name).orEmpty()); filling = false }
 
     override fun onRequestPermissionsResult(code: Int, asked: Array<out String>, answers: IntArray) {
         if (screen != Screen.SEARCH || answers.isEmpty()) return
+        if (code == 2) { if (here.allowed && from == null && to == null && fromField.text.isEmpty() && toField.text.isEmpty()) newTrip(); return }
         if (here.allowed) return fromHere()
         hereBlocked = !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
         hereProblem = "Appen må ikke se din placering"; hereKey = if (hereBlocked) "OK = åbn indstillinger" else "OK = giv adgang"
@@ -425,38 +386,33 @@ class MainActivity : Activity() {
     private fun proceed() {
         ui.removeCallbacks(ask)
         val a = from; val b = to
-        val next = if (a == null) fromField else if (b == null || setup && active == fromField) toField else null
+        val next = if (a == null) fromField else if (b == null) toField else null
         if (next != null) { asked++; busy = false; return askFor(next) }
+        if (a == Place.FINDING) { asked++; busy = false; return show() } // [locate] goes on
         if (a!!.id == b!!.id) { problem = "Vælg to forskellige steder"; show(); problem = ""; return }
-        if (setup) {
-            setup = false
-            ready = saved.routes.isEmpty()
-            saved.commute(a, b)
-            return start() // where she will be every time from now on
-        }
         go(a, b)
     }
 
-    private fun go(a: Place, b: Place, start: Boolean = false) {
-        from = a; to = b; fromStart = start
+    private fun go(a: Place, b: Place) {
+        from = a; to = b
         saved.used(a, b)
         screen = Screen.TRIPS; time = null
         load()
     }
 
     /** With a stop in "Fra" and nothing in "Til", she can see what leaves from there. */
-    private fun canDepart() = !setup && active == toField && from?.isStop == true
-    private fun openDepartures() { viaTrips = false; fromStart = false; screen = Screen.DEPARTURES; load() }
+    private fun canDepart() = active == toField && from?.isStop == true
+    private fun openDepartures() { viaTrips = false; screen = Screen.DEPARTURES; load() }
 
     private fun placeRow(p: Place, picks: Boolean = true): Row {
         val name = saved.name(p)
         val (icon, says) = when {
             name == "Hjem" -> R.drawable.ic_home to ""
-            name == "Arbejde" -> R.drawable.ic_work to ""
+            name.startsWith("Arbejde") -> R.drawable.ic_work to ""
             p.isStop -> R.drawable.ic_stop to "Stop"
             else -> R.drawable.ic_pin to "Adresse"
         }
-        return Row(name, if (name != p.name) p.name else p.town, icon = icon, iconSays = says, key = p.id, okText = "OK = vælg \u2003 Hold OK = gem som Hjem mm.", hold = { placeMenu(p) }, ok = if (picks) ({ pick(p) }) else null)
+        return Row(name, if (name != p.name) p.name else p.town, icon = icon, iconSays = says, key = p.id, okText = "OK = vælg \u2003 Hold OK = giv navn", hold = { placeMenu(p) }, ok = if (picks) ({ pick(p) }) else null)
     }
 
     private fun searchRows(): List<Row> {
@@ -472,23 +428,33 @@ class MainActivity : Activity() {
             if (searchFailed) return listOf(Row(searchProblem, "Tryk OK for at prøve igen", quiet = true, okText = "OK = prøv igen") { search() })
             return if (busy || foundFor != q) emptyList() else listOf(Row("Ingen steder fundet", "Prøv et andet navn", quiet = true))
         }
-        val departures = if (canDepart()) listOf(Row("Afgange fra " + saved.name(from!!), okText = "OK = se afgange") { openDepartures() }) else emptyList()
-        val here = if (setup || active != fromField || to?.isHere == true) emptyList()
-            else listOf(Row(Place.HERE, icon = if (hereProblem.isEmpty()) R.drawable.ic_here else R.drawable.ic_here_off, iconSays = hereProblem, key = "here", okText = if (hereProblem.isEmpty()) "OK = find mig" else hereKey) { fromHere() })
-        return departures + here + mine.map { placeRow(it) }
+        if (from == Place.FINDING && to != null) return listOf(Row("Finder din placering", "Rejserne kommer om lidt", quiet = true))
+        val departures = if (canDepart()) listOf(Row("Afgange fra " + saved.name(from!!), icon = R.drawable.ic_bus, okText = "OK = se afgange") { openDepartures() }) else emptyList()
+        val here = if (active != fromField || to?.isHere == true) emptyList()
+            else listOf(Row(Place.HERE, hereProblem, icon = if (hereProblem.isEmpty()) R.drawable.ic_here else R.drawable.ic_here_off, iconSays = hereProblem, key = "here", okText = if (hereProblem.isEmpty()) "OK = find mig" else hereKey) { fromHere() })
+        // Whole trips only before she has chosen anything.
+        val opening = active == toField && from?.isHere == true
+        val trips = if (to != null || active != fromField && !opening) emptyList() else saved.ordered(System.currentTimeMillis()).map { r ->
+            Row(saved.name(r.first) + " → " + saved.name(r.second), icon = R.drawable.ic_recent, iconSays = "Rejse", key = Saved.key(r), okText = "OK = se rejser \u2003 Hold OK = fjern", hold = { routeMenu(r) }) { leave(); go(r.first, r.second) }
+        }
+        // From where she is, one place is all it takes. Else two trips come first, so her workplaces still fit on the first view.
+        val first = if (opening) 0 else 2
+        val own = trips.take(first) + mine.map { placeRow(it) } + trips.drop(first)
+        val edit = if (own.isEmpty()) emptyList() else listOf(Row("Giv navn eller fjern", icon = R.drawable.ic_edit, key = "edit", okText = "OK = vælg et sted") { menu("Giv navn eller fjern", own.map { it.name to it.hold!! }) })
+        return here + own + departures + edit
     }
 
     private fun placeMenu(p: Place) {
         val own = saved.names[p.id]
         val options = ArrayList<Pair<String, () -> Unit>>()
-        for (n in listOf("Hjem", "Arbejde")) if (own != n) options += "Gem som $n" to { named(p, n) }
+        if (own?.startsWith("Arbejde") != true) options += "Gem som arbejde" to { named(p, "Arbejde") }
+        if (own != "Hjem") options += (if ("Hjem" in saved.names.values) "Flyt hjem hertil" else "Gem som hjem") to { named(p, "Hjem") }
         options += "Giv eget navn" to { askName(p.name, own.orEmpty()) { named(p, it) } }
         if (saved.places.any { it.id == p.id }) options += "Fjern" to { saved.forget(p); if (from?.id == p.id) fill(); show() }
         menu(saved.name(p), options)
     }
     private fun routeMenu(r: Pair<Place, Place>) {
-        val first = ("Flyt til nummer 1" to { saved.first(r); start() }).takeIf { r != saved.routes.first() }
-        menu(saved.name(r.first) + " → " + saved.name(r.second), listOfNotNull(first, "Fjern" to { saved.forget(r); start() }))
+        menu(saved.name(r.first) + " → " + saved.name(r.second), listOf("Fjern" to { saved.forget(r); show() }))
     }
     private fun named(p: Place, name: String) {
         saved.rename(p, name); upcoming.forget()
@@ -528,7 +494,7 @@ class MainActivity : Activity() {
                 if (mine != asked) return@post
                 busy = false
                 if (!savedAnswer || r.isSuccess) fetched = System.currentTimeMillis()
-                val shown = adapter.rows.filter { it.key != "earlier" && it.key != "later" }
+                val shown = adapter.rows.filter { it.trip || it.call != null }
                 val edge = (if (before) shown.firstOrNull() else shown.lastOrNull())?.key
                 r.onFailure { e ->
                     problem = why(e)
@@ -590,43 +556,42 @@ class MainActivity : Activity() {
     }
 
     /** The list with its "earlier" and "later" ends, or what went wrong. */
-    private fun paged(rows: List<Row>, earlier: String, later: String, none: String): List<Row> {
+    private fun paged(rows: List<Row>, earlier: String, later: String, none: String, more: List<Row> = emptyList()): List<Row> {
         val retry = Row(problem, "Tryk OK for at prøve igen", quiet = true, okText = "OK = prøv igen") { load() }
-        if (rows.isEmpty()) return if (busy) emptyList() else if (problem.isNotEmpty()) listOf(retry) else listOf(Row(none, quiet = true))
-        if (!list.isInTouchMode) return rows
-        return listOfNotNull(Row("Tidligere", quiet = true, key = "earlier", okText = "OK = vis tidligere") { load(cursor = earlier, before = true) }.takeIf { earlier.isNotEmpty() }) + rows +
-            listOfNotNull(Row("Senere", quiet = true, key = "later", okText = "OK = vis senere") { load(cursor = later) }.takeIf { later.isNotEmpty() })
+        if (rows.isEmpty()) return if (busy) emptyList() else if (problem.isNotEmpty()) listOf(retry) else listOf(Row(none, quiet = true)) + more
+        return listOfNotNull(Row("Tidligere", key = "earlier", okText = "OK = vis tidligere") { load(cursor = earlier, before = true) }.takeIf { earlier.isNotEmpty() }) + rows +
+            listOfNotNull(Row("Senere", key = "later", okText = "OK = vis senere") { load(cursor = later) }.takeIf { later.isNotEmpty() }) + more
     }
+    /** What the keys also do, for her to find under the trips. */
+    private fun tripActions() = listOfNotNull(
+        pickTime(),
+        Row("Modsat vej", key = "turn", okText = "OK = modsat vej") { turnAround() },
+        from?.takeIf { it.isStop }?.let { Row("Afgange fra " + saved.name(it), key = "board", okText = "OK = se afgange") { openBoard() } },
+    )
+    private fun pickTime() = Row("Vælg tidspunkt", key = "time", okText = "OK = vælg tidspunkt") { digits = ""; typing = true; show() }
+    private fun openBoard() { viaTrips = true; screen = Screen.DEPARTURES; load() }
 
     // ---- Drawing
 
     private fun show(first: Boolean = false) {
-        val searching = screen == Screen.SEARCH; val home = screen == Screen.START
+        val searching = screen == Screen.SEARCH
         val t = trip.takeIf { screen == Screen.TRIP }
-        if (!home) ready = false
         val rows = when (screen) {
-            Screen.START -> startRows()
             Screen.SEARCH -> searchRows()
-            Screen.TRIPS -> paged(lines.trips(trips.items), trips.earlier, trips.later, "Ingen rejser fundet")
+            Screen.TRIPS -> paged(lines.trips(trips.items), trips.earlier, trips.later, "Ingen rejser fundet", tripActions())
             Screen.TRIP -> lines.stops(trip!!)
-            Screen.DEPARTURES -> paged(departures.items.map(lines::departure), departures.earlier, departures.later, "Ingen afgange fundet")
+            Screen.DEPARTURES -> paged(departures.items.map(lines::departure), departures.earlier, departures.later, "Ingen afgange fundet", listOf(pickTime()))
         }
-        visible(R.id.header, !home || ready)
         visible(R.id.fields, searching)
-        visible(R.id.fromBox, !setup || active == fromField); visible(R.id.toBox, !setup || active == toField)
         visible(R.id.credit, searching && query().isEmpty())
-        // Stops and departures cannot be opened, so they get no marker. The arrows only scroll there. A trip marks its own card.
-        val marks = if (reading() || rows.any { it.trip }) R.drawable.no_focus else if (home) R.drawable.row_home else R.drawable.row_focus
+        // Stops cannot be opened, so they get no marker. The arrows only scroll there. A trip marks its own card, and [showKeys] the lines around it.
+        val marks = if (reading() || screen == Screen.DEPARTURES || rows.any { it.trip }) R.drawable.no_focus else R.drawable.row_focus
         if (marks != this.marks) { this.marks = marks; list.setSelector(marks) }
         title.write(titleText(), stays = true)
-        status.write(if (here.running) "Finder dig" else if (busy) (if (searching) "Søger" else "Henter") else if (searching) problem.ifEmpty { if (!setup) "" else if (active == fromField) "1 af 2" else "2 af 2" } else "", stays = true)
-        whenline.write(if (searching) setupText() else if (home) "" else whenText(rows.size > 1))
+        status.write(if (here.running) "Finder dig" else if (busy) (if (searching) "Søger" else "Henter") else if (searching) problem else "", stays = true)
+        whenline.write(if (searching) "" else whenText(rows.any { it.trip || it.call != null }))
         whenline.setTextColor(getColor(if (t?.cancelled == true) R.color.on_accent_late else R.color.on_accent))
-        if (searching) for ((id, f, name) in listOf(Triple(R.id.fromLabel, fromField, if (setup) "Hjem" else getString(R.string.from)), Triple(R.id.toLabel, toField, if (setup) "Arbejde" else getString(R.string.to)))) {
-            f.isActivated = f == active
-            findViewById<TextView>(id).write(name)
-            f.setPadding(((if (setup) 78 else 46) * resources.displayMetrics.density).toInt(), 0, f.paddingRight, 0)
-        }
+        for (f in listOf(fromField, toField)) f.isActivated = f == active
         adapter.show(rows)
         if (!searching) {
             // Else the first press on Back only closes the text input behind the list.
@@ -644,24 +609,17 @@ class MainActivity : Activity() {
     private fun titleText(): String {
         val a = from?.let(saved::name).orEmpty(); val b = to?.let(saved::name).orEmpty()
         return when (screen) {
-            Screen.START -> "Klar. Hjem og arbejde er gemt."
-            Screen.SEARCH -> if (!setup) "Ny rejse" else if (active == fromField) "Hvor bor du?" else "Hvor arbejder du?"
+            Screen.SEARCH -> "Ny rejse"
             Screen.DEPARTURES -> "Afgange fra $a"
             else -> "$a → " + if (b.length <= 20) b.replace(' ', '\u00a0') else b // "Aarhus H" stays on one line
         }
-    }
-
-    /** Why we ask, and that the first answer is kept. Gone once she types, so the suggestions get the room. */
-    private fun setupText() = when {
-        !setup || saved.routes.isNotEmpty() || query().isNotEmpty() -> ""
-        active == fromField -> "Så finder appen din vej til arbejde og hjem igen."
-        else -> "Dit hjem er gemt. Nu mangler kun dit arbejde."
     }
 
     /** The line under the title: the time being typed, the open trip, or what is special about the list. */
     private fun whenText(several: Boolean): String {
         val t = trip; val at = time
         return when {
+            typing -> "Kl. __:__  Skriv fx 0830"
             digits.isNotEmpty() -> "Kl. " + digits.padEnd(4, '_').let { it.take(2) + ":" + it.drop(2) }
             screen == Screen.TRIP && t != null ->
                 (if (t.cancelled) "Aflyst  " + Icons.old(Clock.hm(t.leaves)) + " → " + Icons.old(Clock.hm(t.end)) else lines.times(t) + ", " + lines.length(t)) +
@@ -675,7 +633,7 @@ class MainActivity : Activity() {
 
     /** To the large one. The one before it, like a cancelled train, stays in view, and whole. */
     private fun toFirst(rows: List<Row>) {
-        val p = when (screen) { Screen.START -> 0; Screen.TRIPS -> rows.indexOfFirst { it.big.isNotEmpty() }; else -> if (rows.firstOrNull()?.key == "earlier") 1 else 0 }
+        val p = when (screen) { Screen.TRIPS -> rows.indexOfFirst { it.big.isNotEmpty() }.let { if (it < 0) rows.indexOfFirst { r -> r.trip } else it }; else -> if (rows.firstOrNull()?.key == "earlier") 1 else 0 }
         if (p <= 0) return list.setSelection(0)
         val above = adapter.getView(p - 1, null, list)
         above.measure(View.MeasureSpec.makeMeasureSpec(list.width - list.paddingLeft - list.paddingRight, View.MeasureSpec.EXACTLY), 0)
@@ -686,18 +644,20 @@ class MainActivity : Activity() {
     private fun showKeys() {
         val hint = hint()
         keys.write(Icons.hint(hint), says = hint, stays = true)
-        keys.visibility = if (hint.isEmpty() || list.isInTouchMode && !setup) View.GONE else View.VISIBLE
+        keys.visibility = if (hint.isEmpty() || list.isInTouchMode) View.GONE else View.VISIBLE
         // While she types, the suggestion that OK takes is marked in the list.
-        val top = adapter.rows.firstOrNull()
+        val top = adapter.rows.firstOrNull(); val row = adapter.rows.getOrNull(list.selectedItemPosition)
         val pick = screen == Screen.SEARCH && query().isNotEmpty() && active.hasFocus() && !list.isInTouchMode && top?.ok != null && !top.quiet
-        for (i in 0 until list.childCount) mark(list.getChildAt(i), pick && list.firstVisiblePosition + i == 0)
-        adapter.light(if (screen == Screen.START && list.hasFocus() && !list.isInTouchMode) list.selectedItemPosition else -1)
+        // Among the trips, which mark themselves, the chosen line is marked here too. Changing the list's own marker would move every card.
+        val on = if (pick) 0 else if (marks == R.drawable.no_focus && !reading() && !list.isInTouchMode && row?.trip == false) list.selectedItemPosition else -1
+        for (i in 0 until list.childCount) mark(list.getChildAt(i), if (list.firstVisiblePosition + i != on) 0 else if (pick) R.drawable.row_pick else R.drawable.row_on)
     }
 
-    private fun mark(row: View, on: Boolean) {
-        if (on == (row.background != null)) return
+    private fun mark(row: View, look: Int) {
+        if (look == (row.getTag(R.id.list) ?: 0)) return
+        row.setTag(R.id.list, look)
         val l = row.paddingLeft; val t = row.paddingTop; val r = row.paddingRight; val b = row.paddingBottom
-        row.background = if (on) getDrawable(R.drawable.row_pick) else null
+        row.background = if (look == 0) null else getDrawable(look)
         row.setPadding(l, t, r, b) // a background with an inset brings its own padding
     }
 
@@ -705,9 +665,9 @@ class MainActivity : Activity() {
         val row = adapter.rows.getOrNull(list.selectedItemPosition)
         val listed = screen == Screen.TRIPS || screen == Screen.DEPARTURES
         val parts = when {
-            digits.isNotEmpty() -> listOf("Skriv fire tal, fx 0830")
+            typing || digits.isNotEmpty() -> listOf("Skriv fire tal, fx 0830")
             screen == Screen.TRIP -> listOfNotNull("← forrige".takeIf { beside(-1) != null }, "→ næste".takeIf { beside(1) != null })
-            row?.quiet == true && list.hasFocus() -> listOf(row.okText)
+            listed && list.hasFocus() && !row?.okText.isNullOrEmpty() -> listOf(row!!.okText)
             listed && row != null -> listOfNotNull(
                 "← eller → = flere".takeIf { (cursor(before = true) + cursor(before = false)).isNotEmpty() },
                 "* modsat".takeIf { screen == Screen.TRIPS }, "0830 = tid",
@@ -723,8 +683,8 @@ class MainActivity : Activity() {
         val empty = query().isEmpty(); val top = adapter.rows.firstOrNull()
         val ok = when {
             !empty -> if (top?.ok == null) "" else if (top.quiet) top.okText else "OK = vælg"
-            chosen(active) == null -> if (setup) "Skriv adressen, og tryk OK" else if (canDepart() && active.text.isEmpty()) "OK = afgange" else ""
-            from != null && to != null && !(setup && active == fromField) -> if (setup) "OK = færdig" else "OK = se rejser"
+            chosen(active) == null -> ""
+            from != null && to != null -> "OK = se rejser"
             else -> "OK = videre"
         }
         return listOf(ok, if (adapter.count > (if (empty) 0 else 1)) "↓ = se listen" else "")

@@ -33,7 +33,7 @@ class Widget : AppWidgetProvider() {
         thread {
             val saved = Saved(context)
             val r = saved.likely(System.currentTimeMillis())
-            var answer = r?.let { Upcoming(saved, { it.run() }) { it() }.last(it) }
+            var answer = r?.let { Upcoming(saved).last(it) }
             var failed = false
             val old = answer == null || System.currentTimeMillis() - answer.at > 110_000
             val asks = r != null && old && context.getSystemService(PowerManager::class.java).isInteractive
@@ -63,7 +63,7 @@ class Widget : AppWidgetProvider() {
         private fun intent(context: Context) = Intent(context, Widget::class.java).setAction(LOOK)
         private fun look(context: Context) = PendingIntent.getBroadcast(context, 0, intent(context), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-        /** The app may have newer times, or another home or work. */
+        /** The app may have newer times, or another trip. */
         fun refresh(context: Context) {
             if (ids(context).isNotEmpty()) context.sendBroadcast(intent(context))
             SearchWidget.draw(context) // Android forgets what pressing it does when the app's data is cleared
@@ -78,7 +78,7 @@ class Widget : AppWidgetProvider() {
             val name = if (r == null) "Rejser" else saved.name(r.first) + " → " + saved.name(r.second)
             val note = if (trip == null) "" else if (now - answer.at > 15 * 60_000) ", set kl. " + Clock.hm(answer.at) else if (Clock.tomorrow(at, now)) ", i morgen" else ""
             val big = when {
-                r == null -> "Vælg hjem og arbejde"
+                r == null -> "Find din første rejse"
                 trip != null -> (if (walks) "Gå kl. " else "Kører kl. ") + Clock.hm(at)
                 failed -> if (context.online()) "Rejsetjenesten svarer ikke" else "Ingen forbindelse"
                 answer == null -> "Henter næste afgang"
@@ -96,7 +96,8 @@ class Widget : AppWidgetProvider() {
                 if (text.isNotEmpty()) v.setImageViewBitmap(id, if (id == R.id.name) line(context, text, 16f, R.color.text, bold = true) else line(context, text, 14f, R.color.muted))
             }
             v.setContentDescription(R.id.widget, listOf(name + note, big, place, Icons.words(row?.name.orEmpty()), Icons.words(row?.chain.orEmpty())).filter { it.isNotEmpty() }.joinToString(". "))
-            v.setOnClickPendingIntent(R.id.widget, PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            val open = Intent(context, MainActivity::class.java).setAction(MainActivity.SHOW_TRIP).putExtra(MainActivity.TRIP, r?.let(Saved::key)) // the trip it shows
+            v.setOnClickPendingIntent(R.id.widget, PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             AppWidgetManager.getInstance(context).updateAppWidget(ids(context), v)
 
             // Again when this one is gone, or in five minutes. RTC without WAKEUP waits until the phone is awake anyway.

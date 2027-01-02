@@ -27,7 +27,6 @@ object Icons {
     private const val KEY = '\uE007'
     private const val LATE = '\uE008'
     private const val OLD = '\uE009'
-    private const val KEY_ON = '\uE00A'
     private const val END = '\uE00F'
 
     private class Look(val icon: Int, val word: String, val color: Int, val ink: Int = Color.WHITE)
@@ -46,7 +45,6 @@ object Icons {
         WALK to Look(R.drawable.ic_walk, "Gå", 0),
         FERRY to Look(R.drawable.ic_ferry, "Færge", BLUE),
         KEY to Look(0, "", Color.WHITE, dark),
-        KEY_ON to Look(0, "", Color.rgb(0x00, 0x29, 0x42)),
     )
 
     private fun kind(line: String) = when (line.substringBefore(' ')) { "Bus", "Flextur" -> BUS; "Metro" -> METRO; "Letbane" -> TRAM; "Færge" -> FERRY; else -> TRAIN }
@@ -65,10 +63,10 @@ object Icons {
         val rest = if (first in setOf("Bus", "Tog", "Metro", "Letbane", "Færge")) line.removePrefix(first).trim() else line
         return "${kind(line)}" + rest.ifEmpty { line }.replace(' ', '\u00a0') + END
     }
-    fun key(name: String, on: Boolean = false) = "${if (on) KEY_ON else KEY}$name$END"
+    fun key(name: String) = "$KEY$name$END"
     /** A time that no longer counts. */
     fun old(text: String) = "$OLD$text$END"
-    fun badged(text: String) = text.any { it in BUS..KEY || it == KEY_ON }
+    fun badged(text: String) = text.any { it in BUS..KEY }
     private fun plain(text: String) = text.none { it in BUS..END }
 
     /** "OK = vælg" as the key itself and what it does. */

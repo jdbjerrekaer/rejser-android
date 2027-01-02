@@ -1,0 +1,4 @@
+<!-- row_focus for a line among the trips, where the list itself draws no marker. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:insetLeft="6dp" android:insetRight="6dp">
+    <shape><solid android:color="@color/focus" /><stroke android:width="2dp" android:color="@color/accent" /><corners android:radius="14dp" /></shape>
+</inset>

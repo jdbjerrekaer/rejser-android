@@ -31,4 +31,7 @@ object Habit {
             u.trip to 0.97.pow(i) * (if (apart <= 90) 1.0 else if (apart <= 180) 0.3 else 0.05) * (if (Clock.weekend(u.time) == weekend) 1.0 else 0.3)
         }
         .groupBy({ it.first }, { it.second }).maxByOrNull { it.value.sum() }?.key }
+
+    /** All of [trips]: the one she most likely wants now, then the ones she used last, then those she never opened. */
+    fun ordered(trips: List<String>, uses: List<Use>, now: Long): List<String> { val known = uses.filter { it.trip in trips }; return (listOfNotNull(guess(known, now)) + known.sortedByDescending { it.time }.map { it.trip } + trips).distinct() }
 }
