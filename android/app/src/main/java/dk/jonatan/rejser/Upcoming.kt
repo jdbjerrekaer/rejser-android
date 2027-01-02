@@ -15,7 +15,7 @@ class Upcoming(private val saved: Saved, private val background: Executor, priva
 
     /** From memory, or from the last time the app was open. */
     fun last(r: Pair<Place, Place>): Answer? = this[r] ?: saved.kept(r.first, r.second)?.let { (raw, at) ->
-        runCatching { Answer(Transitous.parseTrips(raw, saved.name(r.first), saved.name(r.second)).items, at) }.getOrNull()?.also { answers[Saved.key(r)] = it }
+        runCatching { Answer(Source.parseTrips(raw, saved.name(r.first), saved.name(r.second)).items, at) }.getOrNull()?.also { answers[Saved.key(r)] = it }
     }
 
     fun put(r: Pair<Place, Place>, raw: String, trips: List<Trip>, at: Long) { saved.keep(r.first, r.second, raw); answers[Saved.key(r)] = Answer(trips, at) }
@@ -31,7 +31,7 @@ class Upcoming(private val saved: Saved, private val background: Executor, priva
             asked[key] = now
             val from = saved.name(r.first); val to = saved.name(r.second)
             background.execute {
-                val answer = runCatching { Transitous.trips(r.first, r.second, null, null).let { it to Transitous.parseTrips(it, from, to).items } }
+                val answer = runCatching { Source.trips(r.first, r.second, null, null).let { it to Source.parseTrips(it, from, to).items } }
                 main {
                     answer.onSuccess { (raw, trips) -> put(r, raw, carry(answers[key]?.trips.orEmpty(), trips), System.currentTimeMillis()); failed -= key }
                         .onFailure { failed += key }

@@ -88,7 +88,7 @@ class MainActivity : Activity() {
         setContentView(R.layout.main)
         saved = Saved(this); here = Here(this)
         upcoming = Upcoming(saved, net) { ui.post(it) }
-        Transitous.cache = cacheDir; net.execute { Transitous.tidy() }
+        Source.cache = cacheDir; net.execute { Source.tidy() }
         fromField = findViewById(R.id.from); toField = findViewById(R.id.to); list = findViewById(R.id.list); keys = findViewById(R.id.keys)
         title = findViewById(R.id.title); status = findViewById(R.id.status); whenline = findViewById(R.id.whenline)
         active = toField
@@ -328,7 +328,7 @@ class MainActivity : Activity() {
             from = if (setup) placeCalled("Hjem") else null
         }
         fill()
-        if (online()) net.execute { Transitous.connect() }
+        if (online()) net.execute { Source.connect() }
         askFor(if (!whereTo && (from == null || setup && to != null)) fromField else toField)
     }
     private fun placeCalled(name: String) = saved.places.firstOrNull { saved.names[it.id] == name }
@@ -367,7 +367,7 @@ class MainActivity : Activity() {
         busy = true; show()
         val online = online()
         net.execute {
-            val r = runCatching { if (!online) throw IOException("offline"); Transitous.places(q) }
+            val r = runCatching { if (!online) throw IOException("offline"); Source.places(q) }
             ui.post {
                 if (mine != asked) return@post
                 busy = false; searchFailed = r.isFailure; searchProblem = why(r.exceptionOrNull())
@@ -522,7 +522,7 @@ class MainActivity : Activity() {
             var raw = ""
             val r = runCatching {
                 if (!online) throw IOException("offline")
-                if (forTrips) { raw = Transitous.trips(a, b!!, at, cursor); Transitous.parseTrips(raw, nameA, nameB) } else Transitous.departures(a, at, cursor)
+                if (forTrips) { raw = Source.trips(a, b!!, at, cursor); Source.parseTrips(raw, nameA, nameB) } else Source.departures(a, at, cursor)
             }
             ui.post {
                 if (mine != asked) return@post
@@ -568,7 +568,7 @@ class MainActivity : Activity() {
         val mine = ++asked
         busy = true; asking = System.currentTimeMillis()
         net.execute {
-            val r = runCatching { if (!online) throw IOException("offline"); Transitous.parseTrips(Transitous.trips(a, b, leaves, null), nameA, nameB) }
+            val r = runCatching { if (!online) throw IOException("offline"); Source.parseTrips(Source.trips(a, b, leaves, null), nameA, nameB) }
             ui.post {
                 if (mine != asked) return@post
                 busy = false

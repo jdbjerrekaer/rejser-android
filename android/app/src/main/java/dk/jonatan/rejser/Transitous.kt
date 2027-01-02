@@ -1,28 +1,16 @@
 package dk.jonatan.rejser
 
-import android.util.JsonReader
-import android.util.JsonToken
-import android.util.MalformedJsonException
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.io.IOException
-import java.io.Reader
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
-import java.util.UUID
 
-/**
- * Everything that knows about the data source. To move to Rejseplan API 2.0, rewrite this file only:
- * places(), trips(), departures() and the two parse functions the saved trips use.
- */
+/** The backup: a free service run by volunteers, with fewer platforms than [Rejseplanen]. */
 object Transitous {
-    private const val BASE = "https://api.transitous.org/api/"
-    private const val AGENT = "Rejser/${BuildConfig.VERSION_NAME} (+https://github.com/jdbjerrekaer/rejser-android)"
+    const val HOST = "https://api.transitous.org/"
+    private const val BASE = HOST + "api/"
 
     fun places(query: String): List<Place> {
         val found = JSONArray(get("v1/geocode", "text" to query, "language" to "da", "numResults" to "20",
@@ -39,10 +27,18 @@ object Transitous {
             .sortedBy { if (!Habit.plain(it.name).startsWith(Habit.plain(query))) 2 else if (it.isStop) 0 else 1 }
     }
 
+    /** Rejseplanen has stops this one does not know ("Aarhus" for all of them there). Those go by name, to the first stop that starts alike. */
+    private fun <T> known(places: List<Place>, ask: (List<Place>) -> T): T = try { ask(places) } catch (e: ServiceError) {
+        if (e.code != 404) throw e
+        ask(places.map { p -> if (!p.isStop) p else places(p.name).filter { it.isStop }.let { all -> all.find { it.id == p.id } ?: all.find { alike(it.name, p.name) } } ?: p })
+    }
+    fun alike(a: String, b: String) = Habit.plain(a).let { x -> Habit.plain(b).let { y -> x.startsWith(y) || y.startsWith(x) } }
+
     /** Raw answer, so the last one can be kept for when there is no connection. */
-    fun trips(from: Place, to: Place, time: Long?, cursor: String?): String =
-        get("v5/plan", "fromPlace" to from.id, "toPlace" to to.id, "numItineraries" to "5", "detailedTransfers" to "false", "detailedLegs" to "false",
+    fun trips(from: Place, to: Place, time: Long?, cursor: String?): String = known(listOf(from, to)) { (a, b) ->
+        get("v5/plan", "fromPlace" to a.id, "toPlace" to b.id, "numItineraries" to "5", "detailedTransfers" to "false", "detailedLegs" to "false",
             "time" to time?.let(::iso), "pageCursor" to cursor)
+    }
 
     fun parseTrips(raw: String, from: String, to: String): Page<Trip> {
         val o = JSONObject(raw)
@@ -53,7 +49,7 @@ object Transitous {
     }
 
     fun departures(stop: Place, time: Long?, cursor: String?): Page<Departure> {
-        val o = JSONObject(get("v5/stoptimes", "stopId" to stop.id, "n" to "20", "time" to time?.let(::iso), "pageCursor" to cursor))
+        val o = JSONObject(known(listOf(stop)) { (s) -> get("v5/stoptimes", "stopId" to s.id, "n" to "20", "time" to time?.let(::iso), "pageCursor" to cursor) })
         return Page(o.getJSONArray("stopTimes").objects().filter { it.getJSONObject("place").has("departure") }.map { s ->
             Departure(line(s), stopName(s.optString("headsign")), call(s.getJSONObject("place"), "departure", ""), isBus(s), s.optBoolean("cancelled") || s.optBoolean("tripCancelled"))
         }, o.optString("previousPageCursor"), o.optString("nextPageCursor"))
@@ -95,71 +91,19 @@ object Transitous {
     /** "Nørreport (Aarhus Kom)" and "Via - Banegårdspladsen" as people say them. */
     fun stopName(s: String) = s.replace(municipality, "").removePrefix("Via - ").replace(station, " St.").replace(tight, "$1 (").replace(twice, "$1").trim()
     private val twice = Regex("""\b(.+) \(\1\)$""") // "Valby St., Lyshøjgårdsvej (Lyshøjgårdsvej)"
-    private val municipality = Regex(""" \([^)]* Kom\)""")
+    private val municipality = Regex(""" \([^)]* [Kk]om\)""")
     private val station = Regex(" st$")
     private val tight = Regex("""(\S)\(""")
 
     private fun iso(t: Long) = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(t)
 
-    /** Set once by the app. Answers are reused: a place for a month, times for 45 seconds. */
-    var cache: File? = null
-    fun tidy() {
-        cache?.listFiles()?.filter { it.name.startsWith("get-") && System.currentTimeMillis() - it.lastModified() > (if (it.name.startsWith("get-place")) 30 else 1) * 86_400_000L }?.forEach { it.delete() }
-    }
-
     private fun get(path: String, vararg q: Pair<String, String?>): String {
-        val url = "$BASE$path?" + q.filter { it.second != null }.joinToString("&") { it.first + "=" + URLEncoder.encode(it.second, "UTF-8") }
         val place = path.endsWith("geocode")
-        val file = cache?.let { File(it, (if (place) "get-place-" else "get-") + UUID.nameUUIDFromBytes(url.toByteArray())) }
-        // For testing: a file called "keep" there makes times last an hour, to spare the service.
-        val lasts = if (place) 30 * 86_400_000L else if (file != null && File(file.parentFile, "keep").exists()) 3_600_000L else 45_000L
-        if (file != null && System.currentTimeMillis() - file.lastModified() in 0 until lasts) runCatching { return file.readText() }
-        return fetch(url, whole = place).also { text -> file?.let { runCatching { it.writeText(text) } } }
+        val url = "$BASE$path?" + q.filter { it.second != null }.joinToString("&") { it.first + "=" + URLEncoder.encode(it.second, "UTF-8") }
+        return Source.get(url, null, place, if (place) null else wanted) {}
     }
-
-    @Volatile private var talked = 0L
-    /** Opens the connection before there is something to ask, so the first answer comes sooner. */
-    fun connect() {
-        if (System.currentTimeMillis() - talked < 30_000) return // still open
-        val c = URL(BASE.removeSuffix("api/")).openConnection() as HttpURLConnection
-        runCatching { c.requestMethod = "HEAD"; c.connectTimeout = 10_000; c.readTimeout = 10_000; c.setRequestProperty("User-Agent", AGENT); c.responseCode; c.inputStream.close(); talked = System.currentTimeMillis() }
-    }
-
-    private fun fetch(url: String, whole: Boolean): String {
-        val c = URL(url).openConnection() as HttpURLConnection
-        try {
-            c.connectTimeout = 10_000; c.readTimeout = 15_000
-            c.setRequestProperty("User-Agent", AGENT)
-            if (c.responseCode != 200) throw ServiceError(c.responseCode)
-            // Read to the end and closed, so the next question uses the same connection.
-            return c.inputStream.bufferedReader().use { if (whole) it.readText() else trimmed(it) }.also { talked = System.currentTimeMillis() }
-        } catch (e: IOException) { c.disconnect(); throw if (e is MalformedJsonException) ServiceError(200) else e }
-    }
-
-    /**
-     * Nine tenths of an answer about trips is maps, stops on the way and links. It is skipped while it comes in, so her phone
-     * never has to build, save or read it again.
-     */
-    private fun trimmed(text: Reader) = JsonReader(text).let { r -> r.beginObject(); obj(r).toString().also { while (text.read() >= 0) Unit } }
     private val wanted = setOf(
         "itineraries", "direct", "legs", "stopTimes", "previousPageCursor", "nextPageCursor", "startTime", "endTime", "mode", "headsign", "displayName", "routeShortName",
         "distance", "cancelled", "tripCancelled", "from", "to", "place", "name", "track", "departure", "arrival", "scheduledDeparture", "scheduledArrival",
     )
-    private fun obj(r: JsonReader): JSONObject = JSONObject().apply {
-        while (r.hasNext()) { val name = r.nextName(); if (name in wanted) put(name, value(r)) else r.skipValue() }
-        r.endObject()
-    }
-    private fun value(r: JsonReader): Any = when (r.peek()) {
-        JsonToken.BEGIN_OBJECT -> { r.beginObject(); obj(r) }
-        JsonToken.BEGIN_ARRAY -> JSONArray().apply { r.beginArray(); while (r.hasNext()) put(value(r)); r.endArray() }
-        JsonToken.BOOLEAN -> r.nextBoolean()
-        JsonToken.NUMBER -> r.nextDouble()
-        JsonToken.NULL -> { r.nextNull(); JSONObject.NULL }
-        else -> r.nextString()
-    }
 }
-
-/** We got through, but the service could not answer. */
-class ServiceError(code: Int) : IOException("HTTP $code")
-
-fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }

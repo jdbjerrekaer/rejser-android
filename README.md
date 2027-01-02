@@ -13,7 +13,7 @@ The official Rejseplanen app needs Android 8. Rejser does the part you need ever
 - **Learns on the phone.** It counts which trips you use, when, and on weekdays or weekends. That stays on the phone.
 - **Asks for home, then for work.** One question at a time, and it asks again until it has both. Then the start screen opens with the trip there as number 1 and the way back as number 2.
 - **Shows what goes wrong.** Delays, cancellations, platforms and the time you have to change.
-- **Starts from where you are.** "Min placering" is the first choice under "Fra". If you have allowed it, the app starts looking when you open a new trip, so the answer is ready sooner. The position is only sent to Transitous when you pick it, and is not added to your places.
+- **Starts from where you are.** "Min placering" is the first choice under "Fra". If you have allowed it, the app starts looking when you open a new trip, so the answer is ready sooner. The position is only sent to Rejseplanen, or to Transitous when Rejseplanen does not answer, when you pick it, and is not added to your places.
 - **Has two widgets.** One shows the next departure. The other is a search bar that opens the app ready to type.
 - **Works with a bad connection.** Without internet it shows the last trips it saw, and says when that was.
 
@@ -76,19 +76,24 @@ It is plain Kotlin and Android views with no libraries, which keeps the app at a
 | `Upcoming.kt` | The next departures on the start screen |
 | `Dialogs.kt` | The menus on hold OK |
 | `Model.kt`, `Clock.kt` | Trips and stops, dates and times |
-| `Transitous.kt` | The data source, the only file that knows it |
+| `Source.kt` | Asks Rejseplanen, then Transitous if that fails |
+| `Rejseplanen.kt` | The first data source |
+| `Transitous.kt` | The backup |
 | `Habit.kt` | Guessing the trip you want now |
 | `Saved.kt` | Trips, places and names on the phone |
 | `Icons.kt` | Badges, arrows and the route line |
 
-`compare.py FROM_ID TO_ID` compares the trips on the emulator's screen with the service's own answer.
+`compare.py FROM_ID TO_ID` compares the trips on the emulator's screen with Transitous' own answer, so use it on a build without `rejseplanen.aid`.
 
-Use an emulator with Android 7.1 or newer. Older ones lack the root certificate the service uses (ISRG Root X1), so the app shows "Ingen forbindelse"
+Use an emulator with Android 7.1 or newer. Older ones lack the root certificate Transitous uses (ISRG Root X1), so without Rejseplanen the app shows "Ingen forbindelse"
 (no connection) until you add it to the emulator yourself.
 
 ## Data
 
-Timetables and delays come from [Transitous](https://transitous.org), a free service run by volunteers.
+Places, times, delays and platforms come from the service behind [rejseplanen.dk](https://www.rejseplanen.dk). It is not a public API, so it can change without notice.
+It needs the access id that website uses, which is not in this repository. Put it in `android/local.properties` as `rejseplanen.aid=...`. Without it the app only uses Transitous.
+
+When Rejseplanen does not answer, the app asks [Transitous](https://transitous.org), a free service run by volunteers, and leaves Rejseplanen alone for two minutes.
 [These are its sources](https://transitous.org/sources). Its [rules](https://transitous.org/api/) ask for non-commercial use, open code and few requests.
 
 So the app saves answers on the phone: places for 30 days and times for 45 seconds. An open screen asks again about once a minute, so delays still come through.

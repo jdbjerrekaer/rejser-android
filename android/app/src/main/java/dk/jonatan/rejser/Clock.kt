@@ -1,6 +1,8 @@
 package dk.jonatan.rejser
 
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 
 /** Danish time, whatever the phone is set to. Plain arithmetic: a Calendar for every time shown is slow on her phone. */
@@ -22,6 +24,16 @@ object Clock {
         val days = year * 365 + year / 4 - year / 100 + year / 400 + (153 * ((month + 9) % 12) + 2) / 5 + n(8, 10) - 719_469
         return ((days * 24 + n(11, 13)) * 60 + n(14, 16)) * 60_000 + n(17, 19) * 1000
     }
+
+    /** "20270102" and "224500", or "01020800" for 02:08 the day after, in Danish time. */
+    fun danish(day: String, time: String): Long {
+        val at = time.takeLast(6)
+        val wall = parse("${day.take(4)}-${day.substring(4, 6)}-${day.takeLast(2)}T${at.take(2)}:${at.substring(2, 4)}:${at.takeLast(2)}Z") + (time.dropLast(6).toIntOrNull() ?: 0) * DAY
+        return wall - zone.getOffset(wall - zone.getOffset(wall))
+    }
+    fun date8(t: Long) = format("yyyyMMdd", t)
+    fun time6(t: Long) = format("HHmmss", t)
+    private fun format(how: String, t: Long) = SimpleDateFormat(how, Locale.ROOT).apply { timeZone = zone }.format(t)
 
     /** "0830" as the next time it is 08:30, or null if that is not a time. */
     fun next(digits: String, now: Long): Long? {

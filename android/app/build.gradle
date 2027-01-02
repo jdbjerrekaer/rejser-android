@@ -2,6 +2,8 @@ plugins {
     id "com.android.application"
     id "org.jetbrains.kotlin.android"
 }
+def local = new Properties()
+if (rootProject.file("local.properties").exists()) rootProject.file("local.properties").withInputStream { local.load(it) }
 android {
     namespace "dk.jonatan.rejser"
     compileSdk 34
@@ -11,6 +13,7 @@ android {
         targetSdk 34
         versionCode 1
         versionName "0.1"
+        buildConfigField "String", "REJSEPLANEN_AID", "\"${local.getProperty("rejseplanen.aid", "")}\"" // not in git
     }
     // The small, fast build is the one she gets. Same key as the debug build, so either installs over the other.
     buildTypes { release { minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"); signingConfig signingConfigs.debug } }
@@ -19,4 +22,4 @@ android {
     kotlinOptions { jvmTarget = "17" }
     lint { error "NewApi"; checkReleaseBuilds false }
 }
-dependencies { testImplementation "junit:junit:4.13.2" }
+dependencies { testImplementation "junit:junit:4.13.2"; testImplementation "org.json:json:20261213" } // Android's own JSON is empty in tests

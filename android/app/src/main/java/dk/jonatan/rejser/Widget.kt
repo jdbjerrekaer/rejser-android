@@ -42,9 +42,9 @@ class Widget : AppWidgetProvider() {
                 main.post { show(context, saved, r, before, failed = false) }
                 answer = runCatching {
                     check(context.online())
-                    Transitous.cache = context.cacheDir
-                    val raw = Transitous.trips(r!!.first, r.second, null, null)
-                    val trips = Transitous.parseTrips(raw, saved.name(r.first), saved.name(r.second)).items
+                    Source.cache = context.cacheDir
+                    val raw = Source.trips(r!!.first, r.second, null, null)
+                    val trips = Source.parseTrips(raw, saved.name(r.first), saved.name(r.second)).items
                     saved.keep(r.first, r.second, raw)
                     Upcoming.Answer(Upcoming.carry(before?.trips.orEmpty(), trips), System.currentTimeMillis())
                 }.getOrElse { failed = true; before }
